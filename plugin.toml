@@ -77,9 +77,9 @@ hosts    = [{ host = "artworks.thetvdb.com", read_from = ["server/routes/imagepr
 [[service]]
 id          = "seerr-adapter"
 name        = "Seerr adapter"
-image       = "ghcr.io/lemonfiber/seerr-adapter"
-digest      = "sha256:4436c955db51c7d3aa68b7f5a9c4ad2c392956b8b579a612364ac304feceeb10"
-tag         = "main-d46b9e5133e9"
+image       = "ghcr.io/lemonfiber-plugins/seerr"
+digest      = "sha256:822c16ed88869213fb39172a775fa6498682c685b6e6855b8f4dbba7dab20893"
+tag         = "main-fb93c38a8fc0"
 criticality = "important"
 reaches     = ""
 asks_for    = "Nothing beyond this machine. It answers lemonfiber's request.intake contract by calling Seerr, beside it, with the key lemonfiber minted for it."
