@@ -523,27 +523,37 @@ mod client {
     }
 
     #[tokio::test]
-    async fn a_change_to_the_household_s_setting_moves_every_member_still_under_it() {
+    async fn a_change_to_the_household_s_setting_moves_only_members_under_it_for_both_kinds() {
         let (seerr, http) = scripted(vec![
-            (200, r#"{"defaultPermissions":32}"#),
             (
                 200,
-                r#"{"pageInfo":{"results":3},"results":[{"id":1,"permissions":2},{"id":7,"permissions":32},{"id":8,"permissions":32}]}"#,
+                r#"{"defaultPermissions":32,"defaultQuotas":{"movie":{"quotaLimit":3,"quotaDays":7},"tv":{"quotaLimit":3,"quotaDays":7}}}"#,
             ),
             (
                 200,
-                r#"{"movie":{"limit":0,"used":0},"tv":{"limit":0,"used":0}}"#,
+                r#"{"pageInfo":{"results":6},"results":[{"id":1,"permissions":2},{"id":7,"permissions":32},{"id":8,"permissions":32},{"id":9,"permissions":32},{"id":10,"permissions":32},{"id":11,"permissions":288}]}"#,
             ),
             (
                 200,
-                r#"{"movie":{"days":1,"limit":2,"used":0},"tv":{"days":1,"limit":2,"used":0}}"#,
+                r#"{"username":"ana","movieQuotaLimit":3,"movieQuotaDays":7}"#,
+            ),
+            (
+                200,
+                r#"{"movieQuotaLimit":3,"movieQuotaDays":7,"tvQuotaLimit":1,"tvQuotaDays":7}"#,
+            ),
+            (
+                200,
+                r#"{"tvQuotaLimit":3,"tvQuotaDays":7,"movieQuotaLimit":10}"#,
             ),
             (200, "{}"),
             (200, "{}"),
+            (200, "{}"),
             (
                 200,
-                r#"{"username":"ana","movieQuotaLimit":0,"tvQuotaLimit":0}"#,
+                r#"{"username":"ana","movieQuotaLimit":3,"movieQuotaDays":7}"#,
             ),
+            (200, "{}"),
+            (200, "{}"),
             (200, "{}"),
         ]);
         assert!(seerr
@@ -556,17 +566,31 @@ mod client {
             })
             .await
             .is_ok());
-        let bodies: Vec<Option<serde_json::Value>> = sent(&http)
-            .into_iter()
-            .map(|(_, _, body)| body.and_then(|body| serde_json::from_str(&body).ok()))
+        let requests = sent(&http);
+        assert_eq!(requests.len(), 12);
+        let written: Vec<&str> = requests
+            .iter()
+            .filter(|(method, _, _)| *method == Method::Post)
+            .map(|(_, path, _)| path.as_str())
             .collect();
-        assert_eq!(bodies.len(), 8);
         assert_eq!(
-            bodies.get(5).cloned().flatten(),
-            Some(serde_json::json!({"permissions": 160}))
+            written,
+            [
+                "/api/v1/settings/main",
+                "/api/v1/user/7/settings/permissions",
+                "/api/v1/user/7/settings/main",
+                "/api/v1/user/10/settings/permissions",
+            ]
         );
+        let body = |nth: usize| {
+            requests
+                .get(nth)
+                .and_then(|(_, _, body)| body.as_deref())
+                .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok())
+        };
+        assert_eq!(body(7), Some(serde_json::json!({"permissions": 160})));
         assert_eq!(
-            bodies.get(7).cloned().flatten(),
+            body(9),
             Some(serde_json::json!({
                 "username": "ana",
                 "movieQuotaLimit": null,

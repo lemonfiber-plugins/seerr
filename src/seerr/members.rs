@@ -73,6 +73,12 @@ pub(super) async fn every_member(
     }
 }
 
+/// The bits of `permissions` that approve what is asked.
+#[must_use]
+pub(super) const fn approval(permissions: u64) -> u64 {
+    permissions & APPROVES_OWN
+}
+
 /// Whether `permissions` administer Seerr.
 #[must_use]
 pub(super) const fn administers(permissions: u64) -> bool {
