@@ -1,4 +1,8 @@
+use lemonfiber_ports::http::Method;
+use lemonfiber_ports::service::Failure;
 use serde::Deserialize;
+
+use super::Seerr;
 
 pub(super) const LINK_MEMBERS: &str = "/user/import-from-jellyfin";
 
@@ -16,6 +20,9 @@ const ASKS_AT_ALL: u64 = 32 | 1_024 | 2_048 | 4_096 | 262_144 | 524_288;
 
 const ADMINISTERS: u64 = 2;
 
+/// How many accounts are read at a time.
+const MEMBER_PAGE: usize = 100;
+
 #[derive(Deserialize)]
 pub(super) struct MemberResource {
     #[serde(default)]
@@ -27,9 +34,49 @@ pub(super) struct MemberResource {
 }
 
 #[derive(Deserialize)]
+struct MemberPage {
+    #[serde(rename = "pageInfo")]
+    page_info: PageInfo,
+    #[serde(default)]
+    results: Vec<MemberResource>,
+}
+
+#[derive(Deserialize)]
+struct PageInfo {
+    #[serde(default)]
+    results: usize,
+}
+
+#[derive(Deserialize)]
 pub(super) struct PermissionsResource {
     #[serde(default)]
     pub(super) permissions: u64,
+}
+
+/// Every account Seerr holds, read a page at a time.
+pub(super) async fn every_member(
+    seerr: &Seerr,
+    whenever: &str,
+) -> Result<Vec<MemberResource>, Failure> {
+    let mut held = Vec::new();
+    let mut skip = 0;
+    loop {
+        let path = format!("{MEMBERS}?take={MEMBER_PAGE}&skip={skip}&sort=created");
+        let response = seerr.send(Method::Get, &path, None).await?;
+        let page: MemberPage = seerr.endpoint.decode(&response, whenever)?;
+        let on_this_page = page.results.len();
+        held.extend(page.results);
+        skip += MEMBER_PAGE;
+        if on_this_page < MEMBER_PAGE || skip >= page.page_info.results {
+            return Ok(held);
+        }
+    }
+}
+
+/// Whether `permissions` administer Seerr.
+#[must_use]
+pub(super) const fn administers(permissions: u64) -> bool {
+    permissions & ADMINISTERS != 0
 }
 
 #[must_use]
@@ -49,7 +96,7 @@ pub(super) const fn with_approval(permissions: u64) -> u64 {
 
 #[must_use]
 pub(super) const fn without_asking(permissions: u64) -> (u64, u64) {
-    if permissions & ADMINISTERS != 0 {
+    if administers(permissions) {
         return (permissions, 0);
     }
     (permissions & !ASKS_AT_ALL, permissions & ASKS_AT_ALL)

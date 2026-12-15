@@ -8,7 +8,7 @@ use lemonfiber_ports::http::Method;
 use lemonfiber_ports::service::{Endpoint, Failure, MediaServerLink};
 use serde::Deserialize;
 
-use super::members::{MemberResource, MEMBERS};
+use super::members::{every_member, MemberResource};
 use super::{unsupported, Reached, Seerr, HELD_ELSEWHERE, NO_MEDIA_SERVER};
 
 /// The identity source Seerr signs a household in through, as the stack names Plex's API.
@@ -22,9 +22,6 @@ const SIGN_IN: &str = "/auth/plex";
 const HELD_PLEX: &str = "/settings/plex";
 
 const IMPORT: &str = "/user/import-from-plex";
-
-/// How many accounts are read at a time.
-const MEMBER_PAGE: usize = 100;
 
 /// The longest Plex id, in digits.
 const LONGEST_ID: usize = 19;
@@ -63,20 +60,6 @@ impl HeldPlex {
             && self.port == route.port
             && self.use_ssl.unwrap_or(false) == route.secure
     }
-}
-
-#[derive(Deserialize)]
-struct MemberPage {
-    #[serde(rename = "pageInfo")]
-    page_info: PageInfo,
-    #[serde(default)]
-    results: Vec<MemberResource>,
-}
-
-#[derive(Deserialize)]
-struct PageInfo {
-    #[serde(default)]
-    results: usize,
 }
 
 /// Whether `id` is spelled as plex.tv numbers an account: digits alone.
@@ -183,23 +166,6 @@ pub(super) async fn linked(seerr: &Seerr, at: &Endpoint, key: &str) -> Result<()
         return Err(seerr.endpoint.refused(NOT_A_PLEX_ADDRESS));
     }
     written(seerr, &at.host, at.port, false).await
-}
-
-/// Every account Seerr holds, read a page at a time.
-async fn every_member(seerr: &Seerr, whenever: &str) -> Result<Vec<MemberResource>, Failure> {
-    let mut held = Vec::new();
-    let mut skip = 0;
-    loop {
-        let path = format!("{MEMBERS}?take={MEMBER_PAGE}&skip={skip}&sort=created");
-        let response = seerr.send(Method::Get, &path, None).await?;
-        let page: MemberPage = seerr.endpoint.decode(&response, whenever)?;
-        let on_this_page = page.results.len();
-        held.extend(page.results);
-        skip += MEMBER_PAGE;
-        if on_this_page < MEMBER_PAGE || skip >= page.page_info.results {
-            return Ok(held);
-        }
-    }
 }
 
 /// The account Seerr holds for the Plex account `id`, or none.

@@ -469,7 +469,11 @@ mod client {
                 }),
             })
         );
-        let (seerr, http) = scripted(vec![(200, r#"{"defaultPermissions":160}"#), (200, "{}")]);
+        let (seerr, http) = scripted(vec![
+            (200, r#"{"defaultPermissions":160}"#),
+            (200, r#"{"pageInfo":{"results":0},"results":[]}"#),
+            (200, "{}"),
+        ]);
         assert!(seerr
             .set_asking(&Asking {
                 approves_own: false,
@@ -478,7 +482,7 @@ mod client {
             .await
             .is_ok());
         let written: Option<serde_json::Value> = sent(&http)
-            .get(1)
+            .get(2)
             .and_then(|(_, _, body)| body.clone())
             .and_then(|body| serde_json::from_str(&body).ok());
         assert_eq!(
@@ -491,7 +495,11 @@ mod client {
                 }
             }))
         );
-        let (seerr, http) = scripted(vec![(200, "{}"), (200, "{}")]);
+        let (seerr, http) = scripted(vec![
+            (200, "{}"),
+            (200, r#"{"pageInfo":{"results":0},"results":[]}"#),
+            (200, "{}"),
+        ]);
         assert!(seerr
             .set_asking(&Asking {
                 approves_own: true,
@@ -499,7 +507,7 @@ mod client {
             })
             .await
             .is_ok());
-        assert!(http.requests().get(1).is_some_and(|one| one
+        assert!(http.requests().get(2).is_some_and(|one| one
             .body
             .as_deref()
             .is_some_and(|body| body.contains(r#""defaultPermissions":128"#))));
@@ -512,6 +520,61 @@ mod client {
             })
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn a_change_to_the_household_s_setting_moves_every_member_still_under_it() {
+        let (seerr, http) = scripted(vec![
+            (200, r#"{"defaultPermissions":32}"#),
+            (
+                200,
+                r#"{"pageInfo":{"results":3},"results":[{"id":1,"permissions":2},{"id":7,"permissions":32},{"id":8,"permissions":32}]}"#,
+            ),
+            (
+                200,
+                r#"{"movie":{"limit":0,"used":0},"tv":{"limit":0,"used":0}}"#,
+            ),
+            (
+                200,
+                r#"{"movie":{"days":1,"limit":2,"used":0},"tv":{"days":1,"limit":2,"used":0}}"#,
+            ),
+            (200, "{}"),
+            (200, "{}"),
+            (
+                200,
+                r#"{"username":"ana","movieQuotaLimit":0,"tvQuotaLimit":0}"#,
+            ),
+            (200, "{}"),
+        ]);
+        assert!(seerr
+            .set_asking(&Asking {
+                approves_own: true,
+                quota: Some(Quota {
+                    requests: 5,
+                    days: 7
+                }),
+            })
+            .await
+            .is_ok());
+        let bodies: Vec<Option<serde_json::Value>> = sent(&http)
+            .into_iter()
+            .map(|(_, _, body)| body.and_then(|body| serde_json::from_str(&body).ok()))
+            .collect();
+        assert_eq!(bodies.len(), 8);
+        assert_eq!(
+            bodies.get(5).cloned().flatten(),
+            Some(serde_json::json!({"permissions": 160}))
+        );
+        assert_eq!(
+            bodies.get(7).cloned().flatten(),
+            Some(serde_json::json!({
+                "username": "ana",
+                "movieQuotaLimit": null,
+                "movieQuotaDays": null,
+                "tvQuotaLimit": null,
+                "tvQuotaDays": null
+            }))
+        );
     }
 
     #[tokio::test]

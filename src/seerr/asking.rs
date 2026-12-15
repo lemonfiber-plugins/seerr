@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use super::members::{
-    with_approval, with_asking, without_approval, without_asking, PermissionsResource, NOT_FOUND,
-    PERMISSIONS,
+    administers, approves_own as approving, every_member, with_approval, with_asking,
+    without_approval, without_asking, MemberResource, PermissionsResource, NOT_FOUND, PERMISSIONS,
 };
 use super::Seerr;
 use lemonfiber_ports::http::Method;
@@ -25,6 +25,19 @@ struct MainSettings {
     default_permissions: u64,
     #[serde(default)]
     default_quotas: DefaultQuotas,
+}
+
+impl MainSettings {
+    fn asking(&self) -> Asking {
+        Asking {
+            approves_own: self.default_permissions & AUTO_APPROVE != 0,
+            quota: self
+                .default_quotas
+                .movie
+                .quota()
+                .or_else(|| self.default_quotas.tv.quota()),
+        }
+    }
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -138,6 +151,21 @@ impl MemberSettings {
         self.tv_quota_days = days;
         self
     }
+    /// Every figure of its own let go, so the member is held to the household's.
+    const fn following(mut self) -> Self {
+        self.movie_quota_limit = None;
+        self.movie_quota_days = None;
+        self.tv_quota_limit = None;
+        self.tv_quota_days = None;
+        self
+    }
+
+    const fn holds_its_own(&self) -> bool {
+        self.movie_quota_limit.is_some()
+            || self.movie_quota_days.is_some()
+            || self.tv_quota_limit.is_some()
+            || self.tv_quota_days.is_some()
+    }
 }
 
 #[async_trait]
@@ -217,14 +245,7 @@ async fn asking(seerr: &Seerr) -> Result<Asking, Failure> {
         &response,
         "what the household may ask for could not be read",
     )?;
-    Ok(Asking {
-        approves_own: held.default_permissions & AUTO_APPROVE != 0,
-        quota: held
-            .default_quotas
-            .movie
-            .quota()
-            .or_else(|| held.default_quotas.tv.quota()),
-    })
+    Ok(held.asking())
 }
 
 async fn set_asking(seerr: &Seerr, asking: &Asking) -> Result<(), Failure> {
@@ -233,6 +254,7 @@ async fn set_asking(seerr: &Seerr, asking: &Asking) -> Result<(), Failure> {
         &response,
         "what the household may ask for could not be read",
     )?;
+    let following = following(seerr, &held.asking()).await?;
     let permissions = if asking.approves_own {
         with_approval(held.default_permissions)
     } else {
@@ -249,6 +271,60 @@ async fn set_asking(seerr: &Seerr, asking: &Asking) -> Result<(), Failure> {
     let written = seerr
         .send(Method::Post, super::MAIN_SETTINGS, Some(body))
         .await?;
+    seerr.endpoint.expect_success(&written)?;
+    for member in following {
+        under(seerr, &member, asking).await?;
+    }
+    Ok(())
+}
+
+/// Every account but an administrator's whose arrangement is the household's setting
+/// `before`, read as the core reads one member's.
+async fn following(seerr: &Seerr, before: &Asking) -> Result<Vec<MemberResource>, Failure> {
+    let mut following = Vec::new();
+    for member in every_member(seerr, "the accounts Seerr holds could not be read").await? {
+        if administers(member.permissions) {
+            continue;
+        }
+        let left = Approving::left(seerr, &member.id.to_string()).await?;
+        let held = |left: Left| {
+            left.limit
+                .zip(left.days)
+                .map(|(requests, days)| Quota { requests, days })
+        };
+        let arrangement = Asking {
+            approves_own: approving(member.permissions),
+            quota: held(left.films).or_else(|| held(left.television)),
+        };
+        if arrangement == *before {
+            following.push(member);
+        }
+    }
+    Ok(following)
+}
+
+/// `member` put under the household's setting `asking`: approving their own as it does,
+/// and any figure of their own let go so the household's quota holds them.
+async fn under(seerr: &Seerr, member: &MemberResource, asking: &Asking) -> Result<(), Failure> {
+    let id = member.id.to_string();
+    let permissions = if asking.approves_own {
+        with_approval(member.permissions)
+    } else {
+        without_approval(member.permissions)
+    };
+    if permissions != member.permissions {
+        seerr.set_permissions(&id, permissions).await?;
+    }
+    let path = format!("{}/{MEMBER_SETTINGS}", seerr.member_path(&id)?);
+    let response = seerr.send(Method::Get, &path, None).await?;
+    let held: MemberSettings = seerr
+        .endpoint
+        .decode(&response, "what this member is held to could not be read")?;
+    if !held.holds_its_own() {
+        return Ok(());
+    }
+    let body = serde_json::to_string(&held.following()).unwrap_or_default();
+    let written = seerr.send(Method::Post, &path, Some(body)).await?;
     seerr.endpoint.expect_success(&written)
 }
 
