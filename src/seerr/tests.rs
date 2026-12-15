@@ -28,6 +28,8 @@ mod identity;
 
 mod plex;
 
+mod asking;
+
 mod client {
     use std::sync::Arc;
 
@@ -469,7 +471,11 @@ mod client {
                 }),
             })
         );
-        let (seerr, http) = scripted(vec![(200, r#"{"defaultPermissions":160}"#), (200, "{}")]);
+        let (seerr, http) = scripted(vec![
+            (200, r#"{"defaultPermissions":160}"#),
+            (200, r#"{"pageInfo":{"results":0},"results":[]}"#),
+            (200, "{}"),
+        ]);
         assert!(seerr
             .set_asking(&Asking {
                 approves_own: false,
@@ -478,7 +484,7 @@ mod client {
             .await
             .is_ok());
         let written: Option<serde_json::Value> = sent(&http)
-            .get(1)
+            .get(2)
             .and_then(|(_, _, body)| body.clone())
             .and_then(|body| serde_json::from_str(&body).ok());
         assert_eq!(
@@ -491,7 +497,11 @@ mod client {
                 }
             }))
         );
-        let (seerr, http) = scripted(vec![(200, "{}"), (200, "{}")]);
+        let (seerr, http) = scripted(vec![
+            (200, "{}"),
+            (200, r#"{"pageInfo":{"results":0},"results":[]}"#),
+            (200, "{}"),
+        ]);
         assert!(seerr
             .set_asking(&Asking {
                 approves_own: true,
@@ -499,7 +509,7 @@ mod client {
             })
             .await
             .is_ok());
-        assert!(http.requests().get(1).is_some_and(|one| one
+        assert!(http.requests().get(2).is_some_and(|one| one
             .body
             .as_deref()
             .is_some_and(|body| body.contains(r#""defaultPermissions":128"#))));

@@ -1,4 +1,4 @@
-use super::{Counted, MemberSettings, QuotaSetting};
+use super::{Counted, DefaultQuotas, MemberSettings, QuotaSetting};
 use lemonfiber_ports::service::Quota;
 
 /// One member's settings as the service answers them, with a name worth keeping.
@@ -136,4 +136,32 @@ fn a_chosen_limit_becomes_the_setting_for_it() {
     let lifted = QuotaSetting::of(None);
     assert_eq!(lifted.quota_limit, Some(0));
     assert_eq!(lifted.quota_days, None);
+}
+
+#[test]
+fn a_member_follows_the_household_only_where_every_figure_of_their_own_is_its_own() {
+    let household = DefaultQuotas {
+        movie: QuotaSetting {
+            quota_limit: Some(3),
+            quota_days: Some(7),
+        },
+        tv: QuotaSetting {
+            quota_limit: Some(3),
+            quota_days: Some(7),
+        },
+    };
+    let member = |body: &str| serde_json::from_str::<MemberSettings>(body).ok();
+    let film_only = member(r#"{"movieQuotaLimit":3,"movieQuotaDays":7,"tvQuotaLimit":1}"#);
+    let series_only = member(r#"{"tvQuotaLimit":3,"tvQuotaDays":7,"movieQuotaLimit":10}"#);
+    let both = member(r#"{"movieQuotaLimit":3,"tvQuotaDays":7}"#);
+    assert!(film_only.is_some_and(|own| !own.follows(&household)));
+    assert!(series_only
+        .as_ref()
+        .is_some_and(|own| !own.follows(&household)));
+    assert!(member("{}").is_some_and(|own| own.follows(&household)));
+    assert!(both.as_ref().is_some_and(|own| own.follows(&household)));
+    let kept = series_only.map(|own| own.following(&household));
+    assert!(kept.is_some_and(|own| own.movie_quota_limit == Some(10)
+        && own.tv_quota_limit.is_none()
+        && own.tv_quota_days.is_none()));
 }
