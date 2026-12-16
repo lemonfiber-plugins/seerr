@@ -1,0 +1,12 @@
+# gitleaks configuration. Extends the default ruleset; allowlists public host
+# names that test fixtures name and the default rules read as keys.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public host names in test fixtures, never credentials"
+regexes = [
+  # TheTVDB's public API host, which generic-api-key reads as a key.
+  '''^api4\.thetvdb\.com$''',
+]
