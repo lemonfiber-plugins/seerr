@@ -9,6 +9,8 @@
 # and embedding this plugin in the default bundle are the core's.
 
 requirement = [
+  { id = "C6-R31", state = "done", evidence = ["plugin.toml::service.egress", "tests/manifest.rs::seerr_reaches_its_catalogue_always_plex_tv_only_as_owner_and_nothing_else_unless_a_setting_opens_it", "tests/manifest.rs::the_pinned_core_refuses_nothing_in_the_manifest"] },
+  { id = "C6-R33", state = "done", evidence = ["plugin.toml::read_at", "tests/manifest.rs::the_pinned_core_refuses_nothing_in_the_manifest"] },
   { id = "F14-R6", state = "partial", evidence = ["src/adapter.rs", "tests/conformance.rs::every_case_of_every_contract_spoken_is_recorded_and_read_as_the_core_reads_it"] },
   { id = "F14-R13", state = "partial", evidence = ["src/adapter.rs", "tests/conformance.rs::the_adapter_names_the_release_and_digest_its_recordings_were_taken_from"] },
   { id = "F14-R15", state = "partial", evidence = ["Cargo.toml", "Dockerfile", ".github/workflows/release.yml"] },
