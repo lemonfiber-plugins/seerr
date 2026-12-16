@@ -52,7 +52,12 @@ mod client {
     const MEMBER: &str = "a7f3a7f3a7f3a7f3a7f3a7f3a7f3a7f3";
 
     pub(super) fn seerr(http: &Arc<Fake>) -> Seerr {
-        Seerr::new(http.clone(), BASE, Arc::new(KEY.to_owned()))
+        Seerr::new(
+            http.clone(),
+            BASE,
+            Arc::new(KEY.to_owned()),
+            &std::env::temp_dir(),
+        )
     }
 
     pub(super) fn scripted(replies: Vec<(u16, &'static str)>) -> (Seerr, Arc<Fake>) {
@@ -132,7 +137,7 @@ mod client {
     #[tokio::test]
     async fn without_a_key_nothing_is_asked_and_the_refusal_says_why() {
         let http = Fake::silent();
-        let refused = Seerr::new(http.clone(), BASE, Arc::new(Nothing))
+        let refused = Seerr::new(http.clone(), BASE, Arc::new(Nothing), &std::env::temp_dir())
             .initialized()
             .await;
         assert!(matches!(&refused, Err(Failure::Refused { detail, .. })
@@ -144,7 +149,7 @@ mod client {
     async fn it_answers_while_its_status_answers_without_a_key() {
         let up = Fake::always(Answer::reply(200, "{}"));
         assert!(
-            Seerr::new(up.clone(), BASE, Arc::new(Nothing))
+            Seerr::new(up.clone(), BASE, Arc::new(Nothing), &std::env::temp_dir())
                 .answers()
                 .await
         );
@@ -153,9 +158,14 @@ mod client {
             .iter()
             .all(|one| one.url == format!("{BASE}/api/v1/status") && one.headers.is_empty()));
         assert!(
-            !Seerr::new(Fake::silent(), BASE, Arc::new(Nothing))
-                .answers()
-                .await
+            !Seerr::new(
+                Fake::silent(),
+                BASE,
+                Arc::new(Nothing),
+                &std::env::temp_dir()
+            )
+            .answers()
+            .await
         );
     }
 

@@ -18,6 +18,7 @@ fn seerr(fake: &Arc<Fake>) -> Arc<Seerr> {
         fake.clone(),
         "http://seerr:5055",
         Arc::new(('a'..='p').collect::<String>()),
+        &std::env::temp_dir(),
     ))
 }
 

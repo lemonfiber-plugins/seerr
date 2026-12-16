@@ -1,0 +1,260 @@
+//! How Seerr reaches hosts outside the machine: the proxy and the hosts it reaches without
+//! it, held in its network settings; the fetches of its own it switches by whether the
+//! proxy carries it to their host; and the hosts the proxy carries it to, kept beside the
+//! adapter, since Seerr holds no record of them.
+
+use std::collections::BTreeSet;
+
+use async_trait::async_trait;
+use lemonfiber_adapter_kit::shared::{Shared, SharedName};
+use lemonfiber_ports::http::Method;
+use lemonfiber_ports::service::{Failure, RouteOut, RoutingOut};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::{a_host, taken_apart, Seerr, MAIN_SETTINGS};
+
+/// Where Seerr's network settings, its proxy among them, are read and written.
+const NETWORK: &str = "/settings/network";
+
+/// Where Seerr's metadata providers for television and anime are read and written.
+const METADATA: &str = "/settings/metadatas";
+
+/// The file the adapter keeps the hosts the proxy carries Seerr to in.
+const KEPT: &str = "route-out.json";
+
+/// The mode the kept file is written with: the owner's read and write alone.
+const OWNER_ONLY: u32 = 0o600;
+
+/// The host Seerr's artwork cache fetches from.
+const ARTWORK: &str = "image.tmdb.org";
+
+/// The host Seerr asks for TVDB's metadata.
+const TVDB_API: &str = "api4.thetvdb.com";
+
+/// Seerr's name for TVDB as a metadata provider.
+const TVDB: &str = "tvdb";
+
+/// Seerr's name for TMDB as a metadata provider.
+const TMDB: &str = "tmdb";
+
+/// The scheme a proxy Seerr is handed is reached in.
+const PLAIN: &str = "http://";
+
+/// The scheme a proxy Seerr reaches over TLS is named with.
+const SECURE: &str = "https://";
+
+const NOT_A_PROXY: &str = "the proxy is not an address of the form http://<host>:<port>";
+
+const UNKEPT: &str = "the hosts the proxy carries Seerr to could not be kept or read";
+
+const NOT_A_HOST: &str = "a host the route names is not one Seerr can be told";
+
+/// Seerr's network settings, as far as its proxy goes.
+#[derive(Deserialize)]
+struct Network {
+    proxy: Proxy,
+}
+
+/// The proxy Seerr reaches hosts outside the machine through.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Proxy {
+    enabled: bool,
+    hostname: String,
+    port: u16,
+    use_ssl: bool,
+    bypass_filter: String,
+}
+
+/// Seerr's main settings, as far as its artwork cache goes.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Main {
+    cache_images: bool,
+}
+
+/// The metadata providers Seerr reads television and anime from.
+#[derive(Deserialize)]
+struct Metadata {
+    tv: String,
+    anime: String,
+}
+
+/// What the adapter keeps of the route it was last handed: the hosts the proxy carries
+/// Seerr to, and nothing else.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Kept {
+    carried: BTreeSet<String>,
+}
+
+#[async_trait]
+impl RoutingOut for Seerr {
+    async fn route_out(&self) -> Result<RouteOut, Failure> {
+        let network: Network = read(self, NETWORK, "the network settings").await?;
+        let proxy = network.proxy;
+        let direct = bypassed(&proxy.bypass_filter);
+        if !proxy.enabled {
+            return Ok(RouteOut {
+                proxy: None,
+                carried: BTreeSet::new(),
+                direct,
+            });
+        }
+        let main: Main = read(self, MAIN_SETTINGS, "the main settings").await?;
+        let metadata: Metadata = read(self, METADATA, "the metadata providers").await?;
+        let mut carried = kept(self).await?.carried;
+        switched(&mut carried, ARTWORK, Some(main.cache_images));
+        switched(&mut carried, TVDB_API, from_tvdb(&metadata));
+        let scheme = if proxy.use_ssl { SECURE } else { PLAIN };
+        Ok(RouteOut {
+            proxy: Some(format!("{scheme}{}:{}", proxy.hostname, proxy.port)),
+            carried,
+            direct,
+        })
+    }
+
+    async fn set_route_out(&self, route: &RouteOut) -> Result<(), Failure> {
+        if !route
+            .direct
+            .iter()
+            .chain(&route.carried)
+            .all(|host| a_host(host))
+        {
+            return Err(self.endpoint.refused(NOT_A_HOST));
+        }
+        let proxy = match &route.proxy {
+            Some(proxy) => Some(proxied(proxy).ok_or_else(|| self.endpoint.refused(NOT_A_PROXY))?),
+            None => None,
+        };
+        let carried = if proxy.is_some() {
+            route.carried.clone()
+        } else {
+            BTreeSet::new()
+        };
+        let bypass = route
+            .direct
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(",");
+        let network = match proxy {
+            Some((hostname, port)) => json!({"proxy": {
+                "enabled": true, "hostname": hostname, "port": port, "useSsl": false,
+                "user": "", "password": "", "bypassFilter": bypass, "bypassLocalAddresses": false
+            }}),
+            None => json!({"proxy": {
+                "enabled": false, "bypassFilter": bypass, "bypassLocalAddresses": false
+            }}),
+        };
+        written(self, Method::Post, NETWORK, &network).await?;
+        let cached = json!({"cacheImages": carried.contains(ARTWORK)});
+        written(self, Method::Post, MAIN_SETTINGS, &cached).await?;
+        let wanted = if carried.contains(TVDB_API) {
+            TVDB
+        } else {
+            TMDB
+        };
+        let metadata: Metadata = read(self, METADATA, "the metadata providers").await?;
+        if metadata.tv != wanted || metadata.anime != wanted {
+            let providers = json!({"tv": wanted, "anime": wanted});
+            written(self, Method::Put, METADATA, &providers).await?;
+        }
+        keep(self, &Kept { carried }).await
+    }
+}
+
+/// What Seerr answers at `path`, read as `T`; `what` names it where it does not parse.
+async fn read<T: DeserializeOwned>(seerr: &Seerr, path: &str, what: &str) -> Result<T, Failure> {
+    let response = seerr.send(Method::Get, path, None).await?;
+    seerr
+        .endpoint
+        .decode(&response, &format!("{what} could not be read"))
+}
+
+/// `body` written to Seerr at `path` with `method`, refused unless Seerr takes it.
+async fn written(seerr: &Seerr, method: Method, path: &str, body: &Value) -> Result<(), Failure> {
+    let response = seerr.send(method, path, Some(body.to_string())).await?;
+    seerr.endpoint.expect_success(&response)
+}
+
+/// The hosts Seerr reaches without its proxy, as its bypass filter lists them.
+fn bypassed(filter: &str) -> BTreeSet<String> {
+    filter
+        .split(',')
+        .map(str::trim)
+        .filter(|host| !host.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `carried` with `host` where Seerr fetches from it and without it where it does not;
+/// where Seerr is of two minds, the opposite of what was kept, so the route is written
+/// again.
+fn switched(carried: &mut BTreeSet<String>, host: &str, fetching: Option<bool>) {
+    match fetching {
+        Some(true) => {
+            carried.insert(host.to_owned());
+        }
+        Some(false) => {
+            carried.remove(host);
+        }
+        None => {
+            if !carried.remove(host) {
+                carried.insert(host.to_owned());
+            }
+        }
+    }
+}
+
+/// Whether Seerr reads television and anime from TVDB: yes where both are, no where
+/// neither is, and none where only one is.
+fn from_tvdb(metadata: &Metadata) -> Option<bool> {
+    match (metadata.tv.as_str(), metadata.anime.as_str()) {
+        (TVDB, TVDB) => Some(true),
+        (TMDB, TMDB) => Some(false),
+        _ => None,
+    }
+}
+
+/// The host and port of `proxy`, where it is exactly `http://<host>:<port>`.
+fn proxied(proxy: &str) -> Option<(&str, u16)> {
+    let reached = taken_apart(proxy)?;
+    (!reached.secure
+        && reached.base.is_empty()
+        && proxy == format!("{PLAIN}{}:{}", reached.host, reached.port))
+    .then_some((reached.host, reached.port))
+}
+
+/// What the adapter keeps of the route it was last handed, or nothing kept yet.
+async fn kept(seerr: &Seerr) -> Result<Kept, Failure> {
+    let name = SharedName::new(KEPT).map_err(|why| unkept(seerr, &why))?;
+    let Some(contents) = Shared::at(&seerr.kept)
+        .read(&name)
+        .await
+        .map_err(|why| unkept(seerr, &why))?
+    else {
+        return Ok(Kept::default());
+    };
+    serde_json::from_slice(&contents).map_err(|why| unkept(seerr, &why))
+}
+
+/// `kept` written as what the adapter keeps of the route, readable by its owner alone.
+async fn keep(seerr: &Seerr, kept: &Kept) -> Result<(), Failure> {
+    let name = SharedName::new(KEPT).map_err(|why| unkept(seerr, &why))?;
+    let contents = serde_json::to_vec(kept).map_err(|why| unkept(seerr, &why))?;
+    Shared::at(&seerr.kept)
+        .write(&name, contents, OWNER_ONLY)
+        .await
+        .map_err(|why| unkept(seerr, &why))
+}
+
+/// The refusal for the hosts the proxy carries Seerr to, kept or read, failing for `why`.
+fn unkept(seerr: &Seerr, why: &dyn std::fmt::Display) -> Failure {
+    seerr.endpoint.refused(&format!("{UNKEPT}: {why}"))
+}
+
+#[cfg(test)]
+mod tests;

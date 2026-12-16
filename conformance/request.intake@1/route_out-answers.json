@@ -1,0 +1,14 @@
+{
+  "recorded_from": "ghcr.io/seerr-team/seerr@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2",
+  "note": "A Seerr no proxy was written into yet: no proxy, so carried to no host, and no host bypassed, read from its own network settings.",
+  "request": {"method": "POST", "path": "/lemonfiber/request.intake/v1/route_out", "accept": "application/json"},
+  "response": {
+    "status": 200,
+    "headers": {"content-type": "application/json"},
+    "json": {
+      "carried": [],
+      "direct": [],
+      "proxy": null
+    }
+  }
+}

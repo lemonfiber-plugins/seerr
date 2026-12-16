@@ -13,6 +13,7 @@ fn service(http: &Arc<Fake>) -> Seerr {
         http.clone(),
         "http://seerr:5055",
         Arc::new("owner-key".to_owned()),
+        &std::env::temp_dir(),
     )
 }
 
