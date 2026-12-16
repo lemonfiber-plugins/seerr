@@ -63,6 +63,11 @@ const MAIN_SETTINGS: &str = "/settings/main";
 /// The app name Seerr files the media server key it mints on its first sign-in under.
 const MINTED_AS: &str = "Seerr";
 
+const OWNER_FROM_A_SIGN_IN: &str =
+    "it makes its owner only from a Jellyfin administrator's name and password";
+
+const UNSIGNED: &str = "Seerr holds no Jellyfin yet, and only its owner's sign-in names one";
+
 const HELD_ELSEWHERE: &str = "Seerr already holds a media server other than the one lemonfiber \
      names, so its setup is left unfinished";
 
@@ -371,6 +376,7 @@ impl Requests for Seerr {
                 let jellyfin = self.reached(&source.at)?;
                 self.signed_in_naming(username, password, &jellyfin).await
             }
+            Signing::Keyed(_) => Err(unsupported(OWNER_FROM_A_SIGN_IN)),
             Signing::Plex(Some(token)) => plex::signed_in(self, token).await,
             Signing::Plex(None) => Err(self.endpoint.refused(plex::OWNER_SIGNS_IN)),
         }
@@ -389,6 +395,15 @@ impl Requests for Seerr {
                     Some(JELLYFIN_SERVER_TYPE) if self.holds(&route).await? => {}
                     _ => return Err(self.endpoint.refused(HELD_ELSEWHERE)),
                 }
+                offered(self, source.members_sign_in).await?;
+            }
+            Signing::Keyed(key) => {
+                match held {
+                    Some(JELLYFIN_SERVER_TYPE) if self.holds(&route).await? => {}
+                    Some(NO_MEDIA_SERVER) => return Err(self.endpoint.refused(UNSIGNED)),
+                    _ => return Err(self.endpoint.refused(HELD_ELSEWHERE)),
+                }
+                linking::keyed(self, &route, key).await?;
                 offered(self, source.members_sign_in).await?;
             }
             Signing::Plex(token) => {
@@ -613,6 +628,8 @@ enum Signing<'a> {
         username: &'a str,
         password: &'a str,
     },
+    /// The key Seerr reaches Jellyfin with once its owner is made.
+    Keyed(&'a str),
     /// The Plex token Seerr's owner signs in with, or none where the operator signs in
     /// through Plex on Seerr's own page.
     Plex(Option<&'a str>),
@@ -632,8 +649,10 @@ fn signing(source: &IdentitySource) -> Result<Signing<'_>, Failure> {
         (JELLYFIN, Some(Credential::UserPass { username, password })) => {
             Ok(Signing::Jellyfin { username, password })
         }
+        (JELLYFIN, Some(Credential::ApiKey(key))) if !key.is_empty() => Ok(Signing::Keyed(key)),
         (JELLYFIN, _) => Err(unsupported(
-            "it signs a household in through Jellyfin by an administrator's name and password",
+            "it signs a household in through Jellyfin by an administrator's name and password, \
+             and finishes its setup with a key",
         )),
         (PLEX, Some(Credential::ApiKey(token))) if token.is_empty() => {
             Err(unsupported(plex::EMPTY_KEY))
