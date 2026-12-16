@@ -402,6 +402,18 @@ async fn a_write_seerr_refuses_keeps_nothing() {
 }
 
 #[tokio::test]
+async fn a_route_that_cannot_be_kept_is_refused() {
+    let kept = scratch();
+    assert!(std::fs::create_dir(kept.path().join(KEPT)).is_ok());
+    let (seerr, http) = seerr_keeping(vec![taken(), taken(), metadata("tmdb", "tmdb")], &kept);
+    assert!(matches!(
+        seerr.set_route_out(&wanted(&[])).await,
+        Err(Failure::Refused { .. })
+    ));
+    assert_eq!(http.requests().len(), 3);
+}
+
+#[tokio::test]
 async fn what_cannot_be_read_is_refused_rather_than_guessed_at() {
     let kept = scratch();
     assert!(std::fs::write(kept.path().join(KEPT), "not json").is_ok());

@@ -4,6 +4,7 @@
 //! adapter, since Seerr holds no record of them.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use async_trait::async_trait;
 use lemonfiber_adapter_kit::shared::{Shared, SharedName};
@@ -228,27 +229,37 @@ fn proxied(proxy: &str) -> Option<(&str, u16)> {
     .then_some((reached.host, reached.port))
 }
 
+/// Why the route kept beside the adapter could not be read or written.
+type Unkept = Box<dyn std::error::Error + Send + Sync>;
+
 /// What the adapter keeps of the route it was last handed, or nothing kept yet.
 async fn kept(seerr: &Seerr) -> Result<Kept, Failure> {
-    let name = SharedName::new(KEPT).map_err(|why| unkept(seerr, &why))?;
-    let Some(contents) = Shared::at(&seerr.kept)
-        .read(&name)
-        .await
-        .map_err(|why| unkept(seerr, &why))?
-    else {
-        return Ok(Kept::default());
-    };
-    serde_json::from_slice(&contents).map_err(|why| unkept(seerr, &why))
+    held(&seerr.kept).await.map_err(|why| unkept(seerr, &why))
 }
 
 /// `kept` written as what the adapter keeps of the route, readable by its owner alone.
 async fn keep(seerr: &Seerr, kept: &Kept) -> Result<(), Failure> {
-    let name = SharedName::new(KEPT).map_err(|why| unkept(seerr, &why))?;
-    let contents = serde_json::to_vec(kept).map_err(|why| unkept(seerr, &why))?;
-    Shared::at(&seerr.kept)
-        .write(&name, contents, OWNER_ONLY)
+    holding(&seerr.kept, kept)
         .await
         .map_err(|why| unkept(seerr, &why))
+}
+
+/// What `directory` holds of the route, or nothing kept yet.
+async fn held(directory: &Path) -> Result<Kept, Unkept> {
+    let name = SharedName::new(KEPT)?;
+    let Some(contents) = Shared::at(directory).read(&name).await? else {
+        return Ok(Kept::default());
+    };
+    Ok(serde_json::from_slice(&contents)?)
+}
+
+/// `kept` written into `directory`, readable by its owner alone.
+async fn holding(directory: &Path, kept: &Kept) -> Result<(), Unkept> {
+    let name = SharedName::new(KEPT)?;
+    let contents = serde_json::to_vec(kept)?;
+    Ok(Shared::at(directory)
+        .write(&name, contents, OWNER_ONLY)
+        .await?)
 }
 
 /// The refusal for the hosts the proxy carries Seerr to, kept or read, failing for `why`.
