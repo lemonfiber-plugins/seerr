@@ -136,6 +136,86 @@ async fn setup_is_never_finished_on_a_seerr_someone_else_bound() {
     }
 }
 
+fn keyed(at: &str) -> lemonfiber_ports::service::IdentitySource {
+    let mut keyed = source(at);
+    keyed.credential = Some(Credential::ApiKey("the-key".to_owned()));
+    keyed
+}
+
+#[tokio::test]
+async fn setup_is_finished_with_the_key_it_reaches_the_named_jellyfin_with() {
+    let held = r#"{"ip":"jellyfin","port":8920,"useSsl":true,"urlBase":"/media"}"#;
+    let (seerr, http) = scripted(vec![
+        (200, SET),
+        (200, held),
+        (200, "{}"),
+        (200, "{}"),
+        (200, "{}"),
+    ]);
+    assert!(seerr
+        .configure_identity(&keyed("https://jellyfin:8920/media"))
+        .await
+        .is_ok());
+    let asked = sent(&http);
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(method, path, _)| (*method, path.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (Method::Get, "/api/v1/settings/public"),
+            (Method::Get, "/api/v1/settings/jellyfin"),
+            (Method::Post, "/api/v1/settings/jellyfin"),
+            (Method::Post, "/api/v1/settings/main"),
+            (Method::Post, "/api/v1/settings/initialize")
+        ]
+    );
+    let body: Option<serde_json::Value> = asked
+        .get(2)
+        .and_then(|(_, _, body)| body.as_deref())
+        .and_then(|body| serde_json::from_str(body).ok());
+    assert_eq!(
+        body,
+        Some(serde_json::json!({
+            "ip": "jellyfin", "port": 8920, "useSsl": true, "urlBase": "/media",
+            "apiKey": "the-key"
+        }))
+    );
+}
+
+#[tokio::test]
+async fn a_key_finishes_no_setup_on_a_seerr_no_sign_in_pointed_at_the_named_jellyfin() {
+    let (unsigned, http) = scripted(vec![(200, UNSET)]);
+    assert!(matches!(
+        unsigned.configure_identity(&keyed("http://jellyfin")).await,
+        Err(Failure::Refused { .. })
+    ));
+    assert_eq!(http.requests().len(), 1);
+    let elsewhere = r#"{"ip":"jellyfin","port":8096,"useSsl":false,"urlBase":""}"#;
+    let (bound, http) = scripted(vec![(200, SET), (200, elsewhere)]);
+    assert!(matches!(
+        bound.configure_identity(&keyed("http://jellyfin")).await,
+        Err(Failure::Refused { .. })
+    ));
+    assert_eq!(http.requests().len(), 2);
+    let (untaken, http) = scripted(vec![(200, SET), (200, NAMED), (500, "")]);
+    assert!(untaken
+        .configure_identity(&keyed("http://jellyfin"))
+        .await
+        .is_err());
+    assert_eq!(http.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn no_owner_is_established_from_a_key() {
+    let (seerr, http) = scripted(vec![(403, "")]);
+    assert!(matches!(
+        seerr.establish(&keyed("http://jellyfin")).await,
+        Err(Failure::Unsupported { .. })
+    ));
+    assert_eq!(http.requests().len(), 1);
+}
+
 #[tokio::test]
 async fn an_owner_is_established_by_the_first_sign_in_unless_the_key_already_answers() {
     let (held, http) = scripted(vec![(200, "{}")]);
@@ -184,7 +264,7 @@ async fn an_identity_source_it_cannot_sign_in_through_is_refused_before_anything
     let mut other = source("http://jellyfin:8096");
     other.protocol = Protocol("plex".to_owned());
     let mut keyed = source("http://jellyfin:8096");
-    keyed.credential = Some(Credential::ApiKey("k".to_owned()));
+    keyed.credential = Some(Credential::ApiKey(String::new()));
     for unsupported in [other, keyed] {
         let (seerr, http) = scripted(Vec::new());
         assert!(matches!(

@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::Seerr;
+use super::{Reached, Seerr};
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::service::{Endpoint, Failure, MediaServerLink};
 
@@ -39,11 +39,40 @@ pub(super) async fn link_media_server(
     at: &Endpoint,
     key: &str,
 ) -> Result<(), Failure> {
+    written(seerr, &at.host, at.port, false, &at.base, key).await
+}
+
+/// Seerr reaching the Jellyfin at `jellyfin` with `key`, which Seerr proves against that
+/// Jellyfin before it keeps it.
+pub(super) async fn keyed(
+    seerr: &Seerr,
+    jellyfin: &Reached<'_>,
+    key: &str,
+) -> Result<(), Failure> {
+    written(
+        seerr,
+        jellyfin.host,
+        jellyfin.port,
+        jellyfin.secure,
+        &jellyfin.base,
+        key,
+    )
+    .await
+}
+
+async fn written(
+    seerr: &Seerr,
+    host: &str,
+    port: u16,
+    secure: bool,
+    base: &str,
+    key: &str,
+) -> Result<(), Failure> {
     let body = serde_json::json!({
-        "ip": at.host,
-        "port": at.port,
-        "useSsl": false,
-        "urlBase": at.base,
+        "ip": host,
+        "port": port,
+        "useSsl": secure,
+        "urlBase": base,
         "apiKey": key,
     })
     .to_string();
