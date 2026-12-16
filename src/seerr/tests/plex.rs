@@ -411,7 +411,7 @@ async fn establishing_signs_seerr_in_with_the_plex_token_unless_it_already_answe
 }
 
 #[tokio::test]
-async fn plex_is_signed_in_through_by_a_token_and_jellyfin_by_a_name_and_password() {
+async fn plex_is_signed_in_through_by_a_token_and_jellyfin_by_a_name_and_password_or_a_key() {
     let named = IdentitySource {
         credential: Some(Credential::UserPass {
             username: "admin".to_owned(),
@@ -421,7 +421,7 @@ async fn plex_is_signed_in_through_by_a_token_and_jellyfin_by_a_name_and_passwor
     };
     let keyed = IdentitySource {
         protocol: Protocol("jellyfin".to_owned()),
-        ..plex(ROUTE, "a-key")
+        ..plex(ROUTE, "")
     };
     let other = IdentitySource {
         protocol: Protocol("emby".to_owned()),
