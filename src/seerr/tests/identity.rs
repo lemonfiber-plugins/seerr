@@ -1,14 +1,13 @@
-use lemonfiber_fixtures::http::Fake;
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::service::{Credential, Failure, Protocol, Requests};
 
 use super::client::{scripted, sent, source};
 
 #[tokio::test]
-async fn the_identity_source_is_signed_in_through_in_pieces_and_set_up_is_finished() {
-    let (seerr, http) = scripted(vec![(200, UNSET), (200, "{}"), (200, "{}"), (200, "{}")]);
+async fn the_owner_signs_in_through_the_identity_source_in_pieces() {
+    let (seerr, http) = scripted(vec![(403, ""), (200, "{}")]);
     assert!(seerr
-        .configure_identity(&source("https://jellyfin:8920/media"))
+        .establish(&source("https://jellyfin:8920/media"))
         .await
         .is_ok());
     let asked = sent(&http);
@@ -18,10 +17,8 @@ async fn the_identity_source_is_signed_in_through_in_pieces_and_set_up_is_finish
             .map(|(method, path, _)| (*method, path.as_str()))
             .collect::<Vec<_>>(),
         [
-            (Method::Get, "/api/v1/settings/public"),
-            (Method::Post, "/api/v1/auth/jellyfin"),
-            (Method::Post, "/api/v1/settings/main"),
-            (Method::Post, "/api/v1/settings/initialize")
+            (Method::Get, "/api/v1/auth/me"),
+            (Method::Post, "/api/v1/auth/jellyfin")
         ]
     );
     let body: Option<serde_json::Value> = asked
@@ -36,19 +33,16 @@ async fn the_identity_source_is_signed_in_through_in_pieces_and_set_up_is_finish
             "email": "admin@lemonfiber.local", "serverType": 2
         }))
     );
-    let (plain, http) = scripted(vec![(200, UNSET), (200, "{}"), (200, "{}"), (200, "{}")]);
-    assert!(plain
-        .configure_identity(&source("http://jellyfin"))
-        .await
-        .is_ok());
+    let (plain, http) = scripted(vec![(403, ""), (200, "{}")]);
+    assert!(plain.establish(&source("http://jellyfin")).await.is_ok());
     assert!(http.requests().get(1).is_some_and(|one| {
         one.body
             .as_deref()
             .is_some_and(|body| body.contains(r#""port":80"#) && body.contains(r#""urlBase":"""#))
     }));
-    let (bracketed, http) = scripted(vec![(200, UNSET), (200, "{}"), (200, "{}"), (200, "{}")]);
+    let (bracketed, http) = scripted(vec![(403, ""), (200, "{}")]);
     assert!(bracketed
-        .configure_identity(&source("http://[fd00::7]"))
+        .establish(&source("http://[fd00::7]"))
         .await
         .is_ok());
     assert!(http
@@ -65,31 +59,6 @@ const SET: &str = r#"{"mediaServerType":2}"#;
 
 const NAMED: &str = r#"{"ip":"jellyfin","port":80,"useSsl":false,"urlBase":"","apiKey":"held"}"#;
 
-fn asked_paths(http: &Fake) -> Vec<(Method, String)> {
-    sent(http)
-        .into_iter()
-        .map(|(method, path, _)| (method, path))
-        .collect()
-}
-
-#[tokio::test]
-async fn a_seerr_already_set_to_the_named_jellyfin_is_not_told_where_it_is_again() {
-    let (seerr, http) = scripted(vec![(200, SET), (200, NAMED), (200, "{}"), (200, "{}")]);
-    assert!(seerr
-        .configure_identity(&source("http://jellyfin"))
-        .await
-        .is_ok());
-    assert_eq!(
-        asked_paths(&http),
-        [
-            (Method::Get, "/api/v1/settings/public".to_owned()),
-            (Method::Get, "/api/v1/settings/jellyfin".to_owned()),
-            (Method::Post, "/api/v1/settings/main".to_owned()),
-            (Method::Post, "/api/v1/settings/initialize".to_owned())
-        ]
-    );
-}
-
 #[tokio::test]
 async fn setup_is_never_finished_on_a_seerr_someone_else_bound() {
     let elsewhere = [
@@ -100,7 +69,7 @@ async fn setup_is_never_finished_on_a_seerr_someone_else_bound() {
     ];
     for held in elsewhere {
         let (seerr, http) = scripted(vec![(200, SET), (200, held)]);
-        let refused = seerr.configure_identity(&source("http://jellyfin")).await;
+        let refused = seerr.configure_identity(&keyed("http://jellyfin")).await;
         assert!(
             matches!(&refused, Err(Failure::Refused { detail, .. })
                 if !detail.contains("evil") && !detail.contains("held")),
@@ -112,7 +81,7 @@ async fn setup_is_never_finished_on_a_seerr_someone_else_bound() {
         let (seerr, http) = scripted(vec![(200, public)]);
         assert!(
             matches!(
-                seerr.configure_identity(&source("http://jellyfin")).await,
+                seerr.configure_identity(&keyed("http://jellyfin")).await,
                 Err(Failure::Refused { .. })
             ),
             "{public}"
@@ -129,7 +98,7 @@ async fn setup_is_never_finished_on_a_seerr_someone_else_bound() {
         let asked = unread.len();
         let (seerr, http) = scripted(unread);
         assert!(seerr
-            .configure_identity(&source("http://jellyfin"))
+            .configure_identity(&keyed("http://jellyfin"))
             .await
             .is_err());
         assert_eq!(http.requests().len(), asked);
@@ -263,9 +232,10 @@ async fn an_owner_is_established_by_the_first_sign_in_unless_the_key_already_ans
 async fn an_identity_source_it_cannot_sign_in_through_is_refused_before_anything_is_asked() {
     let mut other = source("http://jellyfin:8096");
     other.protocol = Protocol("plex".to_owned());
-    let mut keyed = source("http://jellyfin:8096");
-    keyed.credential = Some(Credential::ApiKey(String::new()));
-    for unsupported in [other, keyed] {
+    let mut emptied = source("http://jellyfin:8096");
+    emptied.credential = Some(Credential::ApiKey(String::new()));
+    let named = source("http://jellyfin:8096");
+    for unsupported in [other, emptied, named] {
         let (seerr, http) = scripted(Vec::new());
         assert!(matches!(
             seerr.configure_identity(&unsupported).await,
@@ -295,7 +265,7 @@ async fn an_identity_source_it_cannot_sign_in_through_is_refused_before_anything
         "http://jelly fin",
     ] {
         let (seerr, http) = scripted(Vec::new());
-        let refused = seerr.configure_identity(&source(at)).await;
+        let refused = seerr.configure_identity(&keyed(at)).await;
         assert!(
             matches!(&refused, Err(Failure::Refused { detail, .. })
                 if !detail.contains("a-password") && !detail.contains("evil")),
@@ -305,7 +275,7 @@ async fn an_identity_source_it_cannot_sign_in_through_is_refused_before_anything
     }
     let (refused, _) = scripted(vec![(401, "")]);
     assert!(refused
-        .configure_identity(&source("http://jellyfin"))
+        .configure_identity(&keyed("http://jellyfin"))
         .await
         .is_err());
 }

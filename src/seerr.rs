@@ -68,6 +68,9 @@ const MINTED_AS: &str = "Seerr";
 const OWNER_FROM_A_SIGN_IN: &str =
     "it makes its owner only from a Jellyfin administrator's name and password";
 
+const FINISHED_WITH_A_KEY: &str =
+    "it finishes its setup through Jellyfin with a key, never an administrator's password";
+
 const UNSIGNED: &str = "Seerr holds no Jellyfin yet, and only its owner's sign-in names one";
 
 const HELD_ELSEWHERE: &str = "Seerr already holds a media server other than the one lemonfiber \
@@ -395,20 +398,10 @@ impl Requests for Seerr {
     async fn configure_identity(&self, source: &IdentitySource) -> Result<(), Failure> {
         let signing = signing(source)?;
         let route = self.reached(&source.at)?;
-        let held = self.public_settings().await?.media_server_type;
         match signing {
-            Signing::Jellyfin { username, password } => {
-                match held {
-                    Some(NO_MEDIA_SERVER) => {
-                        self.signed_in_naming(username, password, &route).await?;
-                    }
-                    Some(JELLYFIN_SERVER_TYPE) if self.holds(&route).await? => {}
-                    _ => return Err(self.endpoint.refused(HELD_ELSEWHERE)),
-                }
-                offered(self, source.members_sign_in).await?;
-            }
+            Signing::Jellyfin { .. } => return Err(unsupported(FINISHED_WITH_A_KEY)),
             Signing::Keyed(key) => {
-                match held {
+                match self.public_settings().await?.media_server_type {
                     Some(JELLYFIN_SERVER_TYPE) if self.holds(&route).await? => {}
                     Some(NO_MEDIA_SERVER) => return Err(self.endpoint.refused(UNSIGNED)),
                     _ => return Err(self.endpoint.refused(HELD_ELSEWHERE)),
@@ -417,6 +410,7 @@ impl Requests for Seerr {
                 offered(self, source.members_sign_in).await?;
             }
             Signing::Plex(token) => {
+                let held = self.public_settings().await?.media_server_type;
                 plex::configured(self, token, &route, held, source.members_sign_in).await?;
             }
         }
