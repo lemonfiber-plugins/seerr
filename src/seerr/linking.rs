@@ -44,11 +44,7 @@ pub(super) async fn link_media_server(
 
 /// Seerr reaching the Jellyfin at `jellyfin` with `key`, which Seerr proves against that
 /// Jellyfin before it keeps it.
-pub(super) async fn keyed(
-    seerr: &Seerr,
-    jellyfin: &Reached<'_>,
-    key: &str,
-) -> Result<(), Failure> {
+pub(super) async fn keyed(seerr: &Seerr, jellyfin: &Reached<'_>, key: &str) -> Result<(), Failure> {
     written(
         seerr,
         jellyfin.host,
