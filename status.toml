@@ -1,9 +1,11 @@
 # What this repository implements, one row per requirement (OPS-R74).
 #
-# `done` means the requirement is met in full by what is here, `partial` that this
-# repository holds its part and the rest lives elsewhere, `open` that nothing here
-# meets it yet. The release gate and the no-stubs gate read this file; a pull
-# request that changes whether a requirement is met changes its row.
+# `done` means this repository's share of the requirement is finished, `partial` that
+# its share is started and not finished, `open` that nothing here meets it yet. A
+# requirement is met only where a searched repository records it `done` and none
+# records it `partial` or `open` (ADR-0065). The release gate and the no-stubs gate
+# read this file; a pull request that changes whether a requirement is met changes its
+# row.
 #
 # Writing the adapter's key and its upstream's credential, running it as the operator,
 # and embedding this plugin in the default bundle are the core's.
@@ -18,5 +20,5 @@ requirement = [
   { id = "F14-R28", state = "partial", evidence = ["src/main.rs", "src/adapter.rs"] },
   { id = "ARCH-R423", state = "partial", evidence = ["src/seerr/searching.rs", "src/seerr/searching/tests.rs::an_ask_naming_no_member_is_filed_as_seerrs_owner"] },
   { id = "ARCH-R424", state = "partial", evidence = ["src/seerr/plex.rs", "src/seerr/tests/plex.rs::the_page_offers_members_plex_sign_in_only_where_the_identity_setup_says_so", "src/seerr/tests/plex.rs::an_owner_sign_in_seerr_refuses_leaves_the_page_as_the_identity_setup_says"] },
-  { id = "ARCH-R497", state = "partial", evidence = ["src/seerr/routing.rs", "src/seerr/routing/tests.rs::a_route_is_written_into_seerr_and_kept_and_read_back_as_it_was_handed", "src/seerr/routing/tests.rs::a_route_naming_no_proxy_switches_every_fetch_off_and_keeps_the_bypassed_hosts", "src/seerr/routing/tests.rs::the_kept_file_holds_the_carried_hosts_alone_readable_by_its_owner_and_never_a_secret"] },
+  { id = "ARCH-R497", state = "done", evidence = ["src/seerr/routing.rs", "src/seerr/routing/tests.rs::a_route_is_written_into_seerr_and_kept_and_read_back_as_it_was_handed", "src/seerr/routing/tests.rs::a_route_naming_no_proxy_switches_every_fetch_off_and_keeps_the_bypassed_hosts", "src/seerr/routing/tests.rs::the_kept_file_holds_the_carried_hosts_alone_readable_by_its_owner_and_never_a_secret"] },
 ]
