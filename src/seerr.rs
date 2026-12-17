@@ -2,6 +2,7 @@
 //! this adapter.
 
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -22,6 +23,7 @@ mod members;
 mod notices;
 mod plex;
 mod records;
+mod routing;
 mod searching;
 mod targets;
 
@@ -195,15 +197,23 @@ fn bits(occasions: &BTreeSet<Occasion>) -> u32 {
 pub struct Seerr {
     endpoint: Endpoint,
     held: Arc<dyn Holding>,
+    kept: PathBuf,
 }
 
 impl Seerr {
-    /// The Seerr reached at `base` over `http`, asked with the key `held` supplies.
+    /// The Seerr reached at `base` over `http`, asked with the key `held` supplies, the
+    /// adapter keeping what it keeps of Seerr's route out of the machine in `kept`.
     #[must_use]
-    pub fn new(http: Arc<dyn Http>, base: impl Into<String>, held: Arc<dyn Holding>) -> Self {
+    pub fn new(
+        http: Arc<dyn Http>,
+        base: impl Into<String>,
+        held: Arc<dyn Holding>,
+        kept: &Path,
+    ) -> Self {
         Self {
             endpoint: Endpoint::new(http, base, SERVICE),
             held,
+            kept: kept.to_path_buf(),
         }
     }
 

@@ -1,0 +1,10 @@
+{
+  "recorded_from": "ghcr.io/seerr-team/seerr@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2",
+  "note": "The egress written into Seerr's network settings as its proxy with the curator reached without it, its artwork cache and TheTVDB switched off since neither host is carried, and the hosts carried kept beside the adapter.",
+  "request": {"method": "POST", "path": "/lemonfiber/request.intake/v1/set_route_out", "accept": "application/json"},
+  "response": {
+    "status": 200,
+    "headers": {"content-type": "application/json"},
+    "body_starts_with": "null"
+  }
+}
