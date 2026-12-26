@@ -22,6 +22,8 @@ listens     = 5055
 health      = { kind = "http", path = "/api/v1/status", timeout_s = 90 }
 criticality = "important"
 memory_mib  = 250
+stand_ins   = { "api.themoviedb.org" = "stand-ins/api.themoviedb.org.json" }
+trusts      = "/etc/ssl/certs/ca-certificates.crt"
 reaches     = "the metadata provider it lists titles from"
 asks_for    = "Reads the catalogue the household browses and requests from, and the artwork beside it."
 config_path = "/app/config"
@@ -29,8 +31,9 @@ user_mode   = "uid"
 replaces    = "seerr"
 
 [service.env]
-LOG_LEVEL = { setting = "seerr:log-level", default = "info" }
-API_KEY   = { secret = "upstream-key" }
+LOG_LEVEL                  = { setting = "seerr:log-level", default = "info" }
+API_KEY                    = { secret = "upstream-key" }
+NPM_CONFIG_UPDATE_NOTIFIER = "false"
 
 [service.egress]
 read_at = "v3.5.2"
