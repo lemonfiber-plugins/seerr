@@ -13,7 +13,7 @@
 requirement = [
   { id = "C6-R31", state = "done", evidence = ["plugin.toml::service.egress", "tests/manifest.rs::seerr_reaches_its_catalogue_always_plex_tv_only_as_owner_and_nothing_else_unless_a_setting_opens_it", "tests/manifest.rs::the_pinned_core_refuses_nothing_in_the_manifest"] },
   { id = "C6-R33", state = "done", evidence = ["plugin.toml::read_at", "tests/manifest.rs::the_pinned_core_refuses_nothing_in_the_manifest"] },
-  { id = "F14-R6", state = "partial", evidence = ["src/adapter.rs", "tests/conformance.rs::every_case_of_every_contract_spoken_is_recorded_and_read_as_the_core_reads_it"] },
+  { id = "F14-R6", state = "partial", evidence = ["src/adapter.rs", "tests/conformance.rs::every_case_the_manifest_declares_passes_the_judge_the_core_reads_recordings_with"] },
   { id = "F14-R13", state = "partial", evidence = ["src/adapter.rs", "tests/conformance.rs::the_adapter_names_the_release_and_digest_its_recordings_were_taken_from"] },
   { id = "F14-R15", state = "partial", evidence = ["Cargo.toml", "Dockerfile", ".github/workflows/release.yml"] },
   { id = "F14-R27", state = "partial", evidence = ["Dockerfile", ".github/workflows/adapter.yml"] },
@@ -21,4 +21,5 @@ requirement = [
   { id = "ARCH-R423", state = "partial", evidence = ["src/seerr/searching.rs", "src/seerr/searching/tests.rs::an_ask_naming_no_member_is_filed_as_seerrs_owner"] },
   { id = "ARCH-R424", state = "partial", evidence = ["src/seerr/plex.rs", "src/seerr/tests/plex.rs::the_page_offers_members_plex_sign_in_only_where_the_identity_setup_says_so", "src/seerr/tests/plex.rs::an_owner_sign_in_seerr_refuses_leaves_the_page_as_the_identity_setup_says"] },
   { id = "ARCH-R497", state = "done", evidence = ["src/seerr/routing.rs", "src/seerr/routing/tests.rs::a_route_is_written_into_seerr_and_kept_and_read_back_as_it_was_handed", "src/seerr/routing/tests.rs::a_route_naming_no_proxy_switches_every_fetch_off_and_keeps_the_bypassed_hosts", "src/seerr/routing/tests.rs::the_kept_file_holds_the_carried_hosts_alone_readable_by_its_owner_and_never_a_secret"] },
+  { id = "ARCH-R988", state = "partial", evidence = ["tests/conformance.rs::every_case_the_manifest_declares_passes_the_judge_the_core_reads_recordings_with", "tests/conformance.rs::the_adapter_says_it_speaks_each_contract_exactly_as_the_manifest_names_it"] },
 ]
