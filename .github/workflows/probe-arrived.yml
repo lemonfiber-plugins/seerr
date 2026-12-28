@@ -1,0 +1,26 @@
+name: probe-arrived
+on:
+  push:
+    branches: [probe/what-has-arrived]
+permissions:
+  contents: read
+concurrency:
+  group: probe-arrived
+  cancel-in-progress: true
+jobs:
+  live:
+    name: whether Seerr learns what has arrived
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: built
+        run: cargo build --release --locked --bin seerr-adapter
+      - run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null && ffmpeg -version | head -1
+      - name: The pinned images
+        run: python3 -c "import sys; sys.path.insert(0,'probe'); import lab; print(lab.EMBY, lab.JF, lab.SEERR, sep='\n')" | xargs -n1 docker pull -q
+      - run: python3 -u probe/arrived.py jellyfin
+      - if: ${{ !cancelled() && steps.built.outcome == 'success' }}
+        run: sudo find /tmp/arrived -mindepth 1 -delete; python3 -u probe/arrived.py emby
