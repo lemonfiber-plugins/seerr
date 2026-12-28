@@ -89,9 +89,13 @@ asks_for    = "Nothing beyond this machine. It answers lemonfiber's request.inta
 config_path = "/config"
 listens     = 8080
 speaks      = ["request.intake@1"]
+shares_config = "/seerr"
 fronts      = "seerr"
 provides    = ["request.intake"]
 upstream    = { api_key = { secret = "upstream-key" } }
+
+[service.env]
+SEERR_ANIME_LIST = { setting = "seerr:anime_list", default = "off" }
 
 [[secret]]
 id     = "upstream-key"

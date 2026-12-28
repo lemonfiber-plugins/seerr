@@ -928,6 +928,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lemonfiber-words"
+version = "0.19.2"
+source = "git+https://github.com/lemonfiber/lemonfiber?rev=e1984960901177fa0cc53bf6b5e9bb4b9f10b3f9#e1984960901177fa0cc53bf6b5e9bb4b9f10b3f9"
+dependencies = [
+ "lemonfiber-error",
+ "schemars",
+ "serde",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1433,6 +1443,7 @@ dependencies = [
  "lemonfiber-plugin",
  "lemonfiber-ports",
  "lemonfiber-random",
+ "lemonfiber-words",
  "reqwest",
  "serde",
  "serde_json",
