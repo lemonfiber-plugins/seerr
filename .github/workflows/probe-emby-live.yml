@@ -1,0 +1,23 @@
+name: probe-emby-live
+on:
+  push:
+    branches: [probe/emby-live]
+permissions:
+  contents: read
+concurrency:
+  group: probe-emby-live
+  cancel-in-progress: true
+jobs:
+  live:
+    name: the adapter over a real Seerr, Emby and Jellyfin
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo clippy --all-targets --locked -- -D warnings && cargo test --locked
+      - run: cargo build --release --locked --bin seerr-adapter
+      - name: The pinned images
+        run: python3 -c "import sys; sys.path.insert(0,'probe'); import lab; print(lab.EMBY, lab.JF, lab.SEERR, sep='\n')" | xargs -n1 docker pull -q
+      - run: python3 -u probe/live.py
