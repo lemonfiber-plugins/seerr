@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use lemonfiber_adapter_kit::shared::{Shared, SharedName, Unshared};
+use lemonfiber_adapter_kit::shared::{Shared, SharedName};
 use lemonfiber_ports::http::{Method, Response};
 use lemonfiber_ports::service::{Failure, IdentitySource};
 use serde::{Deserialize, Serialize};
@@ -214,8 +214,8 @@ async fn before(directory: &Path) -> Result<Option<Before>, Unnoted> {
 }
 
 /// The note in `directory` taken away.
-async fn forgotten(directory: &Path) -> Result<(), Unshared> {
-    Shared::at(directory).remove(&SharedName::new(NOTED)?).await
+async fn forgotten(directory: &Path) -> std::io::Result<()> {
+    tokio::fs::remove_file(directory.join(NOTED)).await
 }
 
 fn unnoted(seerr: &Seerr, why: &dyn std::fmt::Display) -> Failure {
