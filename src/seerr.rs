@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -315,7 +316,8 @@ impl Seerr {
     /// not come through: Seerr signs nobody in meanwhile, and the next call tries again.
     async fn mending(&self) {
         if self.mends {
-            let _ = self.mended().await;
+            let mended: Pin<Box<dyn Future<Output = _> + Send + '_>> = Box::pin(self.mended());
+            let _ = mended.await;
         }
     }
 

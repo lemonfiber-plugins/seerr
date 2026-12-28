@@ -17,9 +17,10 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo clippy --all-targets --locked -- -D warnings && cargo test --locked
-      - run: cargo build --release --locked --bin seerr-adapter
+      - id: built
+        run: cargo build --release --locked --bin seerr-adapter
       - name: The pinned images
         run: python3 -c "import sys; sys.path.insert(0,'probe'); import lab; print(lab.EMBY, lab.JF, lab.SEERR, sep='\n')" | xargs -n1 docker pull -q
       - run: python3 -u probe/live.py
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         run: python3 -u probe/window.py
