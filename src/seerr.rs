@@ -16,6 +16,7 @@ use lemonfiber_ports::service::{
     RegisteredTarget, Requesting, Requests, TargetFiling, Telling,
 };
 use serde::Deserialize;
+use tokio::sync::Mutex;
 
 mod accounts;
 mod addressing;
@@ -206,10 +207,14 @@ fn bits(occasions: &BTreeSet<Occasion>) -> u32 {
 
 /// A client for one Seerr, presenting the key `held` supplies on every call.
 pub struct Seerr {
-    endpoint: Endpoint,
+    endpoint: Arc<Endpoint>,
     held: Arc<dyn Holding>,
     kept: PathBuf,
     random: Arc<dyn Random>,
+    /// Held while its owner moves to another media server, or a move cut off is put right.
+    moving: Arc<Mutex<()>>,
+    /// Whether a call puts a move cut off right first: not one that move makes itself.
+    mends: bool,
 }
 
 impl Seerr {
@@ -225,11 +230,35 @@ impl Seerr {
         random: Arc<dyn Random>,
     ) -> Self {
         Self {
-            endpoint: Endpoint::new(http, base, SERVICE),
+            endpoint: Arc::new(Endpoint::new(http, base, SERVICE)),
             held,
             kept: kept.to_path_buf(),
             random,
+            moving: Arc::new(Mutex::new(())),
+            mends: true,
         }
+    }
+
+    /// This Seerr as the move of its owner asks it, whose calls wait for no move.
+    fn within(&self) -> Self {
+        Self {
+            endpoint: Arc::clone(&self.endpoint),
+            held: Arc::clone(&self.held),
+            kept: self.kept.clone(),
+            random: Arc::clone(&self.random),
+            moving: Arc::clone(&self.moving),
+            mends: false,
+        }
+    }
+
+    /// What a move of Seerr's owner that was cut off left undone, put right: nothing where
+    /// none was cut off.
+    ///
+    /// # Errors
+    ///
+    /// The [`Failure`] it stopped at. Its note stays, and the next call tries again.
+    pub async fn mended(&self) -> Result<(), Failure> {
+        moving::mended(self).await
     }
 
     /// Whether Seerr answers its status, which it serves without a key.
@@ -278,7 +307,16 @@ impl Seerr {
         path: &str,
         body: Option<String>,
     ) -> Result<Response, Failure> {
+        self.mending().await;
         self.endpoint.send(&self.request(method, path, body)?).await
+    }
+
+    /// A move cut off put right before anything else is asked. A call goes on where that did
+    /// not come through: Seerr signs nobody in meanwhile, and the next call tries again.
+    async fn mending(&self) {
+        if self.mends {
+            let _ = self.mended().await;
+        }
     }
 
     async fn send_as(
@@ -288,6 +326,7 @@ impl Seerr {
         body: Option<String>,
         member: u64,
     ) -> Result<Response, Failure> {
+        self.mending().await;
         let mut request = self.request(method, path, body)?;
         request
             .headers
@@ -368,6 +407,7 @@ impl Requests for Seerr {
     }
 
     async fn establish(&self, source: &IdentitySource) -> Result<(), Failure> {
+        self.mended().await?;
         let answered = self.send(Method::Get, OWN_ACCOUNT, None).await?;
         match self.endpoint.expect_success(&answered) {
             Ok(()) => return moving::owner(self, source, &answered).await,
@@ -385,6 +425,7 @@ impl Requests for Seerr {
     }
 
     async fn configure_identity(&self, source: &IdentitySource) -> Result<(), Failure> {
+        self.mended().await?;
         let signing = signing(source)?;
         let route = self.reached(&source.at)?;
         match signing {

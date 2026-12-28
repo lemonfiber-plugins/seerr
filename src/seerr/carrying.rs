@@ -70,12 +70,13 @@ pub(super) async fn linked(seerr: &Seerr, members: &[String]) -> Result<(), Fail
         let written = seerr.send(Method::Post, LINK_MEMBERS, Some(body)).await?;
         seerr.endpoint.expect_success(&written)?;
     }
+    let mut outcome = Ok(());
     for id in members {
         if let Some(from) = before(id, &left, &there) {
-            handed_on(seerr, id, from).await?;
+            outcome = outcome.and(handed_on(seerr, id, from).await);
         }
     }
-    Ok(())
+    outcome
 }
 
 /// Whether `account` is the one Seerr holds for the media server's `id`.
@@ -127,7 +128,10 @@ fn before<'a>(
 /// the account of the media server's `id` instead, and `from` closed.
 ///
 /// The requests go while the account is held to no limit, since Seerr charges each to it as
-/// it takes it; `from` is marked as done last, so a call cut off is made again whole.
+/// it takes it, so it may ask for nothing from before its limits go until they are back,
+/// which they are whatever became of the requests. `from` is marked as done last, so a call
+/// cut off is made again whole. A request Seerr refuses to move stays with `from` and is
+/// named.
 async fn handed_on(seerr: &Seerr, id: &str, from: &MemberResource) -> Result<(), Failure> {
     let Some(to) = seerr
         .member(id, "the account Seerr made could not be read")
@@ -145,15 +149,48 @@ async fn handed_on(seerr: &Seerr, id: &str, from: &MemberResource) -> Result<(),
     if marked(&to, HANDED_ON) {
         own.email = to.media_server_name.clone();
     }
-    settled(seerr, &path, &own.unlimited()).await?;
-    for request in waiting(seerr, from.id).await? {
-        taken_over(seerr, &request, to.id).await?;
+    let member = to.id.to_string();
+    let besides = to.permissions & !ordinary(u64::MAX);
+    seerr.set_permissions(&member, besides).await?;
+    let own = own.unlimited();
+    let unlimited = settled(seerr, &path, &own).await;
+    let moved = if unlimited.is_ok() {
+        every_one_taken_over(seerr, from.id, to.id).await
+    } else {
+        Ok(Vec::new())
+    };
+    let limited = settled(seerr, &path, &own.limited_as(&before)).await;
+    unlimited.and(limited)?;
+    seerr
+        .set_permissions(&member, besides | ordinary(from.permissions))
+        .await?;
+    let stayed = moved?;
+    closed(seerr, from.id).await?;
+    if stayed.is_empty() {
+        return Ok(());
     }
-    let (path, own) = own_settings(seerr, to.id).await?;
-    settled(seerr, &path, &own.limited_as(&before)).await?;
-    let may = (to.permissions & !ordinary(u64::MAX)) | ordinary(from.permissions);
-    seerr.set_permissions(&to.id.to_string(), may).await?;
-    closed(seerr, from.id).await
+    Err(seerr.endpoint.refused(&format!(
+        "what a member had asked for did not all come along, and stays with the account they \
+         left: request {}",
+        stayed.join(", ")
+    )))
+}
+
+/// Every request of the account `from` nobody has decided, asked by the account `to` instead,
+/// and the numbers of those Seerr refused to move. One that did not reach Seerr fails the
+/// whole, once the rest have gone.
+async fn every_one_taken_over(seerr: &Seerr, from: i64, to: i64) -> Result<Vec<String>, Failure> {
+    let mut stayed = Vec::new();
+    let mut outcome = Ok(());
+    for request in waiting(seerr, from).await? {
+        match taken_over(seerr, &request, to).await {
+            Err(Failure::Refused { .. } | Failure::Unauthorised { .. }) => {
+                stayed.push(request.get("id").map(Value::to_string).unwrap_or_default());
+            }
+            moved => outcome = outcome.and(moved),
+        }
+    }
+    outcome.map(|()| stayed)
 }
 
 /// Every request of the account `id` nobody has decided.

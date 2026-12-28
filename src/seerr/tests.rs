@@ -30,6 +30,8 @@ mod emby;
 
 mod identity;
 
+mod moving;
+
 mod plex;
 
 mod asking;
@@ -70,7 +72,7 @@ mod client {
             http,
             BASE,
             Arc::new(held),
-            &std::env::temp_dir(),
+            &std::env::temp_dir().join("seerr-keeps-nothing"),
             Arc::new(FixedRandom(random)),
         )
     }

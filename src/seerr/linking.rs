@@ -32,6 +32,13 @@ pub(super) struct Held {
     api_key: String,
 }
 
+impl Held {
+    /// Whether it names no address at all.
+    pub(super) const fn is_nowhere(&self) -> bool {
+        self.ip.is_empty()
+    }
+}
+
 /// How Seerr reaches the media server now.
 pub(super) async fn held(seerr: &Seerr) -> Result<Held, Failure> {
     let response = seerr.send(Method::Get, LINK, None).await?;
