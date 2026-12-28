@@ -315,11 +315,12 @@ impl Seerr {
 
     /// A move cut off put right before anything else is asked. A call goes on where that did
     /// not come through: Seerr signs nobody in meanwhile, and the next call tries again.
-    async fn mending(&self) {
-        if self.mends {
-            let mended: Pin<Box<dyn Future<Output = _> + Send + '_>> = Box::pin(self.mended());
-            let _ = mended.await;
-        }
+    fn mending(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async move {
+            if self.mends {
+                let _ = self.mended().await;
+            }
+        })
     }
 
     async fn send_as(
