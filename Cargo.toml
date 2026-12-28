@@ -22,7 +22,7 @@ lemonfiber-random = { git = "https://github.com/lemonfiber/lemonfiber", rev = "e
 reqwest = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "time"] }
+tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 
 [build-dependencies]
 toml = "1.1"

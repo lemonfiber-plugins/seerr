@@ -17,6 +17,12 @@ const SPECIALS: u32 = 0;
 
 const FORBIDDEN: u16 = 403;
 
+/// What Seerr answers a request for seasons that are all there or asked for already with.
+const NOTHING_LEFT: u16 = 202;
+
+/// What is said of one.
+const ALREADY_ASKED: &str = "every season asked for is there or asked for already";
+
 const MAY_NOT_ASK: &str = "the member may not ask for this";
 
 const POSTERS: &str = "https://image.tmdb.org/t/p/w342";
@@ -324,6 +330,9 @@ async fn ask(seerr: &Seerr, member: Option<&str>, wish: &Wish) -> Result<Asked, 
     };
     if response.status == FORBIDDEN {
         return Err(seerr.endpoint.refused(MAY_NOT_ASK));
+    }
+    if response.status == NOTHING_LEFT {
+        return Err(seerr.endpoint.refused(ALREADY_ASKED));
     }
     let filed: Filed = seerr
         .endpoint

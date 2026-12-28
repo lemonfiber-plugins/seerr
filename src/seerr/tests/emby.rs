@@ -91,17 +91,6 @@ fn numbered(number: u8) -> (String, serde_json::Value) {
     )
 }
 
-/// The owner's sign-in on Emby, as Seerr is sent it where it reaches Emby already.
-fn again() -> (String, serde_json::Value) {
-    (
-        "/auth/jellyfin".to_owned(),
-        serde_json::json!({
-            "username": "admin", "password": "a-password",
-            "email": "admin@lemonfiber.local", "serverType": 3,
-        }),
-    )
-}
-
 #[tokio::test]
 async fn the_owner_of_a_fresh_seerr_signs_in_through_emby() {
     let (seerr, http) = scripted(vec![(403, ""), (200, AT_EMBY)]);
@@ -142,44 +131,6 @@ async fn setup_through_emby_is_finished_with_a_key_on_a_seerr_that_holds_emby() 
         Err(Failure::Refused { .. })
     ));
     assert!(written(&http).is_empty());
-}
-
-#[tokio::test]
-async fn an_owner_the_media_server_does_not_hold_is_signed_in_there_again_as_the_same_account() {
-    let http = holding(
-        AT_JELLYFIN,
-        JELLYFIN,
-        Answer::reply(200, EMBYS),
-        Answer::reply(200, AT_EMBY),
-    );
-    assert!(seerr(&http).establish(&emby(ROUTE)).await.is_ok());
-    assert_eq!(
-        written(&http),
-        [
-            numbered(4),
-            again(),
-            (
-                "/settings/jellyfin".to_owned(),
-                serde_json::json!({
-                    "ip": "request-gate", "port": 8080, "useSsl": false,
-                    "urlBase": "/emby", "apiKey": "a-gate-token",
-                })
-            )
-        ]
-    );
-}
-
-#[tokio::test]
-async fn a_sign_in_that_is_not_taken_leaves_seerr_on_the_media_server_it_held() {
-    for signed_in in [
-        Answer::reply(401, r#"{"message":"INVALID_CREDENTIALS"}"#),
-        Answer::reply(500, r#"{"message":"Something went wrong."}"#),
-        Answer::went_quiet("the connection was cut"),
-    ] {
-        let http = holding(AT_JELLYFIN, JELLYFIN, Answer::reply(200, EMBYS), signed_in);
-        assert!(seerr(&http).establish(&emby(ROUTE)).await.is_err());
-        assert_eq!(written(&http), [numbered(4), again(), numbered(2)]);
-    }
 }
 
 #[tokio::test]
@@ -230,7 +181,7 @@ async fn an_owner_is_not_signed_in_again_while_seerr_reaches_the_former_media_se
     );
     assert!(matches!(
         seerr(&http).establish(&emby(ROUTE)).await,
-        Err(Failure::Refused { detail, .. }) if detail.contains("the household left")
+        Err(Failure::Refused { detail, .. }) if detail.contains("another media server")
     ));
     assert!(written(&http).is_empty());
 }

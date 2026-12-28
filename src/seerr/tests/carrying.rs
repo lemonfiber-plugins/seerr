@@ -55,7 +55,18 @@ fn listed(held: &[&str]) -> Answer {
 /// A Seerr on Emby holding `held`, where Emby holds `there`, that answers for Ana's account
 /// on it with `made`.
 fn holding(held: &[&str], there: &'static str, made: Answer) -> Arc<Fake> {
-    Fake::by_route(vec![
+    beside(Vec::new(), held, there, made)
+}
+
+/// The same, each of `first` answered before anything else.
+fn beside(
+    first: Vec<(Method, &'static str, Answer)>,
+    held: &[&str],
+    there: &'static str,
+    made: Answer,
+) -> Arc<Fake> {
+    let mut routes = first;
+    routes.extend([
         (Method::Get, "/settings/public", Answer::reply(200, EMBY)),
         (
             Method::Get,
@@ -86,7 +97,8 @@ fn holding(held: &[&str], there: &'static str, made: Answer) -> Arc<Fake> {
             Answer::reply(201, "[]"),
         ),
         (Method::Post, "", Answer::reply(200, "{}")),
-    ])
+    ]);
+    Fake::by_route(routes)
 }
 
 /// Each write Seerr was sent, with what it carried.
@@ -148,6 +160,10 @@ async fn a_member_s_new_account_takes_over_what_waits_and_what_they_may_ask_for(
                 serde_json::json!({ "jellyfinUserIds": [ANA] })
             ),
             (
+                "/user/5/settings/permissions",
+                serde_json::json!({ "permissions": 0 })
+            ),
+            (
                 "/user/5/settings/main",
                 main(0.into(), serde_json::Value::Null)
             ),
@@ -202,7 +218,7 @@ async fn a_takeover_that_was_cut_off_is_made_again_without_a_second_account() {
     assert!(!paths.contains(&"/user/import-from-jellyfin".to_owned()));
     assert_eq!(
         paths.first().map(String::as_str),
-        Some("/user/5/settings/main")
+        Some("/user/5/settings/permissions")
     );
     assert_eq!(
         addresses(&http).last().map(|(_, email)| email.as_str()),
@@ -267,7 +283,7 @@ async fn a_right_no_ordinary_member_has_stays_behind_and_one_given_since_is_kept
     assert_eq!(
         written(&http)
             .into_iter()
-            .find(|(path, _)| path == "/user/5/settings/permissions")
+            .rfind(|(path, _)| path == "/user/5/settings/permissions")
             .map(|(_, body)| body),
         Some(serde_json::json!({ "permissions": 64 | 128 | 32 }))
     );
@@ -358,4 +374,82 @@ async fn every_page_of_what_waits_is_read() {
         .filter(|(method, _, _)| *method == Method::Put)
         .count();
     assert_eq!(moved, 101);
+}
+
+/// What ana's new account is left able to ask for and held to, among what was `written`.
+fn ends(http: &Fake) -> (Option<serde_json::Value>, Option<serde_json::Value>) {
+    let last = |path: &str, field: &str| {
+        written(http)
+            .into_iter()
+            .rfind(|(at, _)| at == path)
+            .and_then(|(_, body)| body.get(field).cloned())
+    };
+    (
+        last("/user/5/settings/permissions", "permissions"),
+        last("/user/5/settings/main", "movieQuotaLimit"),
+    )
+}
+
+/// **A request that will not come along stops neither the others nor the limits.** One Seerr
+/// refuses to move stays with the account that was left and is named, once; one that did not
+/// reach Seerr is tried again with the next link.
+#[tokio::test]
+async fn a_request_that_does_not_come_along_is_named_and_the_limits_are_back_all_the_same() {
+    for (answered, stays) in [
+        (Answer::reply(500, r#"{"message":"no"}"#), true),
+        (
+            Answer::reply(403, r#"{"message":"Movie Quota exceeded."}"#),
+            true,
+        ),
+        (Answer::went_quiet("the connection was cut"), false),
+    ] {
+        let http = beside(
+            vec![(Method::Put, "/request/3", answered)],
+            &[OWNER, BEFORE],
+            THERE,
+            Answer::reply(200, AFTER),
+        );
+
+        let outcome = linked(&http).await;
+
+        assert_eq!(
+            matches!(&outcome, Err(Failure::Refused { detail, .. })
+                if detail.contains("stays with the account they left: request 3")),
+            stays,
+            "{outcome:?}"
+        );
+        assert!(outcome.is_err());
+        assert!(paths(&http).contains(&"/request/2".to_owned()));
+        assert_eq!(ends(&http), (Some(160.into()), Some(3.into())));
+        assert_eq!(
+            addresses(&http)
+                .last()
+                .is_some_and(|(_, email)| email == "left-2@lemonfiber.invalid"),
+            stays
+        );
+    }
+}
+
+/// **The new account asks for nothing while it is held to no limit**, also where its limits
+/// cannot be written back: it is given nothing to ask with before they are.
+#[tokio::test]
+async fn the_new_account_may_ask_for_nothing_until_its_limits_are_back() {
+    let http = beside(
+        vec![(
+            Method::Post,
+            "/user/5/settings/main",
+            Answer::reply(500, ""),
+        )],
+        &[OWNER, BEFORE],
+        THERE,
+        Answer::reply(200, AFTER),
+    );
+
+    assert!(linked(&http).await.is_err());
+
+    assert_eq!(ends(&http).0, Some(0.into()));
+    assert!(!paths(&http)
+        .iter()
+        .any(|path| path.starts_with("/request/")));
+    assert!(!paths(&http).contains(&"/user/2/settings/permissions".to_owned()));
 }
