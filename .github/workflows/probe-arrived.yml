@@ -21,6 +21,17 @@ jobs:
       - run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null && ffmpeg -version | head -1
       - name: The pinned images
         run: python3 -c "import sys; sys.path.insert(0,'probe'); import lab; print(lab.EMBY, lab.JF, lab.SEERR, sep='\n')" | xargs -n1 docker pull -q
-      - run: python3 -u probe/arrived.py jellyfin
+      - name: A network drive that passes no events on
+        run: |
+          set -euo pipefail
+          sudo apt-get install -yq nfs-kernel-server > /dev/null
+          sudo mkdir -p /srv/here /srv/served /mnt/served && sudo chown "$(id -u):$(id -g)" /srv/here /srv/served
+          echo '/srv/served 127.0.0.1(rw,sync,no_subtree_check,no_root_squash)' | sudo tee /etc/exports
+          sudo systemctl restart nfs-kernel-server && sudo mount -t nfs 127.0.0.1:/srv/served /mnt/served
+      - run: python3 -u probe/watching.py jellyfin
+      - if: ${{ !cancelled() && steps.built.outcome == 'success' }}
+        run: sudo find /srv/here /srv/served -mindepth 1 -delete; python3 -u probe/watching.py emby
+      - if: ${{ !cancelled() && steps.built.outcome == 'success' }}
+        run: python3 -u probe/arrived.py jellyfin
       - if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         run: sudo find /tmp/arrived -mindepth 1 -delete; python3 -u probe/arrived.py emby

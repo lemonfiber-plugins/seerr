@@ -20,16 +20,16 @@ def film(folder,file,nfo=None):
     d=DATA/folder; d.mkdir(parents=True,exist_ok=True)
     sh('ffmpeg','-loglevel','error','-y','-f','lavfi','-i','testsrc=duration=150:size=640x360:rate=5','-f','lavfi','-i','anullsrc=r=22050:cl=mono','-shortest','-c:v','libx264','-preset','ultrafast','-c:a','aac',str(d/file))
     if nfo: (d/nfo[0]).write_text(nfo[1])
-gone(); sh('docker','rm','-fv','msvc-radarr',ok=False); sh('docker','network','create',NET)
+sh('docker','rm','-fv','msvc-radarr',ok=False); gone(); sh('docker','network','create',NET)
 film('movies/The Matrix (1999)','The Matrix (1999).mkv',('movie.nfo','<movie><title>The Matrix</title><tmdbid>603</tmdbid><uniqueid type="tmdb" default="true">603</uniqueid></movie>'))
 film('tv/Game of Thrones/Season 01','Game of Thrones S01E01.mkv'); (DATA/'tv/Game of Thrones/tvshow.nfo').write_text('<tvshow><title>Game of Thrones</title><tmdbid>1399</tmdbid><uniqueid type="tmdb" default="true">1399</uniqueid><uniqueid type="tvdb">121361</uniqueid></tvshow>')
 film('music/Somebody','Song.mkv'); sh('chmod','-R','a+rwX',str(DATA))
 m=media(KIND)
 for name,kind,path in(('Films','movies','movies'),('Series','tvshows','tv'),('Music','music','music')):
-    r=call(m['base'],'POST',f'/Library/VirtualFolders?name={name}&collectionType={kind}&paths=%2Fdata%2F{path}&refreshLibrary=true',{'LibraryOptions':{'PathInfos':[{'Path':f'/data/{path}'}],'EnableInternetProviders':True}},Authorization=m['auth']); print('library',name,r[0],str(r[1])[:120])
+    r=call(m['base'],'POST',f'/Library/VirtualFolders?name={name}&collectionType={kind}&paths=%2Fdata%2F{path}&refreshLibrary=true',{'LibraryOptions':{}},Authorization=m['auth']); print('library',name,r[0],str(r[1])[:120])
 def items(): return [(i['Name'],i['Type'],i.get('ProviderIds')) for i in (call(m['base'],'GET','/Items?Recursive=true&IncludeItemTypes=Movie,Series,Episode&Fields=ProviderIds&api_key='+m['key'])[1] or {}).get('Items',[])] if isinstance(call(m['base'],'GET','/Items?Recursive=true&api_key='+m['key'])[1],dict) else []
 for _ in range(90):
-    if len(items())>=3: break
+    if len(items())>=3 and all(x[2] for x in items()): break
     time.sleep(2)
 print('the media server holds',items())
 b=seerr(); a=adapter(b); set_up(b,m); ask('link_members',members=[m['ana']])
@@ -75,7 +75,9 @@ folder=pathlib.Path(movie['path']).name; film(f'movies/{folder}',f'{folder}.mkv'
 for _ in range(30):
     if R('GET',f'/movie/{movie["id"]}')[1].get('hasFile'): break
     time.sleep(2)
-print('Radarr has the file:',R('GET',f'/movie/{movie["id"]}')[1].get('hasFile')); call(m['base'],'POST','/Library/Refresh',Authorization=m['auth'])
+print('watching its folders:',[(v.get('Name'),(v.get('LibraryOptions') or {}).get('EnableRealtimeMonitor')) for v in call(m['base'],'GET','/Library/VirtualFolders',Authorization=m['auth'])[1]]); print('Radarr has the file:',R('GET',f'/movie/{movie["id"]}')[1].get('hasFile')); t0=time.time()
+while time.time()-t0<240 and not any('Reloaded' in x[0] for x in items()): time.sleep(3)
+print('UNASKED the media server','found it after %.0f s'%(time.time()-t0) if any('Reloaded' in x[0] for x in items()) else 'had not found it after 240 s'); call(m['base'],'POST','/Library/Refresh',Authorization=m['auth'])
 for _ in range(60):
     if any('Reloaded' in x[0] for x in items()): break
     time.sleep(2)
@@ -83,4 +85,4 @@ t0=time.time(); print('the media server has it, now waiting on Seerr\'s own sche
 while time.time()-t0<780 and status('movie',604)!=5: time.sleep(5)
 t=time.time()-t0; held('on its own schedule Seerr finds that it is there',status('movie',604)==5,AT[status('movie',604)]); print('AFTER %.0f s'%t); time.sleep(8)
 q=S(b,'GET',f'/request/{req}')[1]; print('request',q.get('status'),'media',(q.get('media') or {}).get('status')); print('TOLD',[x for _,x in TOLD[n:]]); held('and who asked is told that it is there',any('AVAILABLE' in x and 'ana' in x for _,x in TOLD[n:]),str(TOLD[n:])[:400]); lately()
-print('TODAY was',[AT[x] for x in today]); print('BROKEN:',BAD); a.terminate(); sys.exit(1 if BAD else 0)
+print('the series at the end:',AT[status('tv',1399)]); print('TODAY was',[AT[x] for x in today]); print('BROKEN:',BAD); a.terminate(); sys.exit(1 if BAD else 0)

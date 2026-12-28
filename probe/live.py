@@ -45,7 +45,7 @@ o=member(b,'ana',APW); held('she asks for two films and two seasons',[asks(b,o,6
 S(b,'POST',f'/user/{ana}/settings/main',{**main_of(b,ana),'tvQuotaLimit':2}); held('two seasons',call(b,'POST','/request',{'mediaType':'tv','mediaId':1399,'seasons':[1,2]},opener=o)[0]==201)
 S(b,'POST','/request/1/approve'); held('one film is approved',S(b,'GET','/request/1')[1]['status']==2)
 owner=every(b)[1]['jellyfinUserId']
-r=ask('establish',source=owned(e)); held('before Seerr is pointed there the owner is not moved, and it says so',r[0]>=400 and 'left' in str(r[1]),str(r)); held('and nothing changed',every(b)[1]['jellyfinUserId']==owner)
+r=ask('establish',source=owned(e)); held('before Seerr is pointed there the owner is not moved, and it says so',r[0]>=400 and 'reaches another media server' in str(r[1]),str(r)); held('and nothing changed',every(b)[1]['jellyfinUserId']==owner)
 held('Seerr is pointed at Emby',link(e)[0] in(200,204)); r=ask('establish',source=owned(e)); held('the owner signs in there again',r[0] in(200,204),str(r))
 u=every(b); s=S(b,'GET','/settings/jellyfin')[1]
 held('as the same account',u[1]['jellyfinUserId']==e['op'] and u[1]['userType']==4 and u[1]['email']=='admin@lemonfiber.local',str(u[1])); held('and Seerr still reaches Emby',s['ip']==e['host'] and s['apiKey']==e['key'],s['ip'])
