@@ -338,3 +338,25 @@ async fn an_ask_seerr_forbids_the_member_is_refused_rather_than_read_as_a_reject
         Err(Failure::Refused { detail, .. }) if detail == "the member may not ask for this"
     ));
 }
+
+#[tokio::test]
+async fn an_ask_for_seasons_that_are_all_there_or_asked_for_is_refused_by_name() {
+    let http = Fake::always(Answer::reply(
+        202,
+        r#"{"message":"No seasons available to request"}"#,
+    ));
+    let series = Wish {
+        id: "1399".to_owned(),
+        kind: Kind::Tv,
+        seasons: vec![1],
+    };
+
+    let asked = service(&http).ask(Some("4"), &series).await;
+
+    assert!(matches!(
+        asked,
+        Err(Failure::Refused { detail, .. })
+            if detail == "every season asked for is there or asked for already"
+    ));
+    assert_eq!(http.requests().len(), 1);
+}
