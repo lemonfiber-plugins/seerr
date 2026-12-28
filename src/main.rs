@@ -40,6 +40,7 @@ async fn serve(settings: &Settings) -> Result<(), String> {
             seerr_adapter::adapter::API_KEY,
         )),
         &settings.configuration,
+        Arc::new(lemonfiber_random::Os),
     );
     let listener = tokio::net::TcpListener::bind(&settings.listen)
         .await

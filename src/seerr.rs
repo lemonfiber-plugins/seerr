@@ -10,32 +10,36 @@ use lemonfiber_adapter_kit::credential::Holding;
 use lemonfiber_adapter_kit::endpoint::Endpoint;
 use lemonfiber_ports::http::{Http, Method, Request, Response, JSON};
 use lemonfiber_ports::media::Kind;
+use lemonfiber_ports::random::Random;
 use lemonfiber_ports::service::{
-    Credential, Failure, FulfilmentTarget, HouseholdRequest, IdentitySource, MediaServerLink,
-    Occasion, RegisteredTarget, Requesting, Requests, TargetFiling, Telling,
+    Failure, FulfilmentTarget, HouseholdRequest, IdentitySource, MediaServerLink, Occasion,
+    RegisteredTarget, Requesting, Requests, TargetFiling, Telling,
 };
 use serde::Deserialize;
 
+mod accounts;
 mod addressing;
 mod asking;
+mod carrying;
 mod linking;
 mod members;
+mod moving;
 mod notices;
 mod plex;
 mod records;
 mod routing;
 mod searching;
+mod signing;
 mod targets;
 
-use members::{approves_own, MemberResource, LINK_MEMBERS, MEMBERS, NOT_FOUND};
+use members::{approves_own, MemberResource, MEMBERS, NOT_FOUND};
 pub use plex::PLEX;
 use records::{RequestPage, RequestRecord, REQUEST_PAGE};
+use signing::{offered, signing, Signing};
+pub use signing::{EMBY, JELLYFIN};
 
 /// What every failure is blamed on.
 pub const SERVICE: &str = "seerr";
-
-/// The identity source Seerr signs a household in through, as the stack names its API.
-pub const JELLYFIN: &str = "jellyfin";
 
 const API: &str = "/api/v1";
 
@@ -47,17 +51,20 @@ const CONTENT_TYPE: &str = "Content-Type";
 
 const STATUS: &str = "/status";
 
+/// The account Seerr answers a call as.
+const OWN_ACCOUNT: &str = "/auth/me";
+
 const PLAIN: u16 = 80;
 
 const SECURE: u16 = 443;
 
-const OWNER_EMAIL: &str = "admin@lemonfiber.local";
-
-const JELLYFIN_SERVER_TYPE: u8 = 2;
-
 const NO_MEDIA_SERVER: u8 = 4;
 
-const HELD_JELLYFIN: &str = "/settings/jellyfin";
+/// The account Seerr gives its owner.
+const OWNER: i64 = 1;
+
+/// Where Seerr holds the Jellyfin or the Emby it reaches.
+const HELD_SERVER: &str = "/settings/jellyfin";
 
 /// Where Seerr's main settings are read and written.
 const MAIN_SETTINGS: &str = "/settings/main";
@@ -66,12 +73,13 @@ const MAIN_SETTINGS: &str = "/settings/main";
 const MINTED_AS: &str = "Seerr";
 
 const OWNER_FROM_A_SIGN_IN: &str =
-    "it makes its owner only from a Jellyfin administrator's name and password";
+    "it makes its owner only from a Jellyfin or an Emby administrator's name and password";
 
 const FINISHED_WITH_A_KEY: &str =
-    "it finishes its setup through Jellyfin with a key, never an administrator's password";
+    "it finishes its setup through Jellyfin or Emby with a key, never an administrator's \
+     password";
 
-const UNSIGNED: &str = "Seerr holds no Jellyfin yet, and only its owner's sign-in names one";
+const UNSIGNED: &str = "Seerr holds no media server yet, and only its owner's sign-in names one";
 
 const HELD_ELSEWHERE: &str = "Seerr already holds a media server other than the one lemonfiber \
      names, so its setup is left unfinished";
@@ -201,22 +209,26 @@ pub struct Seerr {
     endpoint: Endpoint,
     held: Arc<dyn Holding>,
     kept: PathBuf,
+    random: Arc<dyn Random>,
 }
 
 impl Seerr {
     /// The Seerr reached at `base` over `http`, asked with the key `held` supplies, the
-    /// adapter keeping what it keeps of Seerr's route out of the machine in `kept`.
+    /// adapter keeping what it keeps of Seerr's route out of the machine in `kept` and
+    /// making what it makes from `random`.
     #[must_use]
     pub fn new(
         http: Arc<dyn Http>,
         base: impl Into<String>,
         held: Arc<dyn Holding>,
         kept: &Path,
+        random: Arc<dyn Random>,
     ) -> Self {
         Self {
             endpoint: Endpoint::new(http, base, SERVICE),
             held,
             kept: kept.to_path_buf(),
+            random,
         }
     }
 
@@ -294,39 +306,16 @@ impl Seerr {
             .decode(&response, "the public settings could not be read")
     }
 
-    async fn holds(&self, jellyfin: &Reached<'_>) -> Result<bool, Failure> {
-        let response = self.send(Method::Get, HELD_JELLYFIN, None).await?;
-        let held: HeldJellyfin = self
+    async fn holds(&self, server: &Reached<'_>) -> Result<bool, Failure> {
+        let response = self.send(Method::Get, HELD_SERVER, None).await?;
+        let held: HeldServer = self
             .endpoint
-            .decode(&response, "the Jellyfin Seerr holds could not be read")?;
-        Ok(held.is(jellyfin))
+            .decode(&response, "the media server Seerr holds could not be read")?;
+        Ok(held.is(server))
     }
 
     fn reached<'a>(&self, server_url: &'a str) -> Result<Reached<'a>, Failure> {
         taken_apart(server_url).ok_or_else(|| self.endpoint.refused(NOT_AN_ADDRESS))
-    }
-
-    async fn signed_in_naming(
-        &self,
-        username: &str,
-        password: &str,
-        jellyfin: &Reached<'_>,
-    ) -> Result<(), Failure> {
-        let body = serde_json::json!({
-            "username": username,
-            "password": password,
-            "hostname": jellyfin.host,
-            "port": jellyfin.port,
-            "useSsl": jellyfin.secure,
-            "urlBase": jellyfin.base,
-            "email": OWNER_EMAIL,
-            "serverType": JELLYFIN_SERVER_TYPE,
-        })
-        .to_string();
-        let signed_in = self
-            .send(Method::Post, "/auth/jellyfin", Some(body))
-            .await?;
-        self.endpoint.expect_success(&signed_in)
     }
 }
 
@@ -341,7 +330,7 @@ struct PublicSettings {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct HeldJellyfin {
+struct HeldServer {
     ip: String,
     port: u16,
     #[serde(default)]
@@ -350,12 +339,12 @@ struct HeldJellyfin {
     url_base: Option<String>,
 }
 
-impl HeldJellyfin {
-    fn is(&self, jellyfin: &Reached<'_>) -> bool {
-        self.ip == jellyfin.host
-            && self.port == jellyfin.port
-            && self.use_ssl.unwrap_or(false) == jellyfin.secure
-            && self.url_base.as_deref().unwrap_or("") == jellyfin.base
+impl HeldServer {
+    fn is(&self, server: &Reached<'_>) -> bool {
+        self.ip == server.host
+            && self.port == server.port
+            && self.use_ssl.unwrap_or(false) == server.secure
+            && self.url_base.as_deref().unwrap_or("") == server.base
     }
 }
 
@@ -374,22 +363,22 @@ impl Requests for Seerr {
     }
 
     async fn answers(&self) -> Result<(), Failure> {
-        let response = self.send(Method::Get, "/auth/me", None).await?;
+        let response = self.send(Method::Get, OWN_ACCOUNT, None).await?;
         self.endpoint.expect_success(&response)
     }
 
     async fn establish(&self, source: &IdentitySource) -> Result<(), Failure> {
-        match Requests::answers(self).await {
-            Ok(()) => return Ok(()),
+        let answered = self.send(Method::Get, OWN_ACCOUNT, None).await?;
+        match self.endpoint.expect_success(&answered) {
+            Ok(()) => return moving::owner(self, source, &answered).await,
             Err(Failure::Unauthorised { .. }) => {}
             Err(failure) => return Err(failure),
         }
         match signing(source)? {
-            Signing::Jellyfin { username, password } => {
-                let jellyfin = self.reached(&source.at)?;
-                self.signed_in_naming(username, password, &jellyfin).await
+            Signing::Named { server, account } => {
+                signing::first(self, server, account, &self.reached(&source.at)?).await
             }
-            Signing::Keyed(_) => Err(unsupported(OWNER_FROM_A_SIGN_IN)),
+            Signing::Keyed(..) => Err(unsupported(OWNER_FROM_A_SIGN_IN)),
             Signing::Plex(Some(token)) => plex::signed_in(self, token).await,
             Signing::Plex(None) => Err(self.endpoint.refused(plex::OWNER_SIGNS_IN)),
         }
@@ -399,10 +388,10 @@ impl Requests for Seerr {
         let signing = signing(source)?;
         let route = self.reached(&source.at)?;
         match signing {
-            Signing::Jellyfin { .. } => return Err(unsupported(FINISHED_WITH_A_KEY)),
-            Signing::Keyed(key) => {
+            Signing::Named { .. } => return Err(unsupported(FINISHED_WITH_A_KEY)),
+            Signing::Keyed(server, key) => {
                 match self.public_settings().await?.media_server_type {
-                    Some(JELLYFIN_SERVER_TYPE) if self.holds(&route).await? => {}
+                    Some(held) if held == server.number() && self.holds(&route).await? => {}
                     Some(NO_MEDIA_SERVER) => return Err(self.endpoint.refused(UNSIGNED)),
                     _ => return Err(self.endpoint.refused(HELD_ELSEWHERE)),
                 }
@@ -511,9 +500,7 @@ impl Requests for Seerr {
         if self.serves_plex().await? {
             return plex::members_linked(self, members).await;
         }
-        let body = serde_json::json!({ "jellyfinUserIds": members }).to_string();
-        let written = self.send(Method::Post, LINK_MEMBERS, Some(body)).await?;
-        self.endpoint.expect_success(&written)
+        carrying::linked(self, members).await
     }
 
     async fn member_for(&self, media_server_id: &str) -> Result<Option<String>, Failure> {
@@ -605,7 +592,7 @@ impl Seerr {
         let response = self
             .send(
                 Method::Get,
-                &format!("{MEMBERS}/{JELLYFIN}/{media_server_id}"),
+                &format!("{MEMBERS}/jellyfin/{media_server_id}"),
                 None,
             )
             .await?;
@@ -623,53 +610,6 @@ fn an_identity(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
-}
-
-/// How Seerr's owner signs in, from the identity source it is handed.
-enum Signing<'a> {
-    /// A Jellyfin administrator's name and password.
-    Jellyfin {
-        username: &'a str,
-        password: &'a str,
-    },
-    /// The key Seerr reaches Jellyfin with once its owner is made.
-    Keyed(&'a str),
-    /// The Plex token Seerr's owner signs in with, or none where the operator signs in
-    /// through Plex on Seerr's own page.
-    Plex(Option<&'a str>),
-}
-
-/// Set whether Seerr's own page offers members sign-in through its media server.
-async fn offered(seerr: &Seerr, offered: bool) -> Result<(), Failure> {
-    let body = serde_json::json!({ "mediaServerLogin": offered }).to_string();
-    let written = seerr.send(Method::Post, MAIN_SETTINGS, Some(body)).await?;
-    seerr.endpoint.expect_success(&written)
-}
-
-/// How Seerr's owner signs in through `source`, refused for an identity source or a
-/// credential it does not sign in with.
-fn signing(source: &IdentitySource) -> Result<Signing<'_>, Failure> {
-    match (source.protocol.0.as_str(), &source.credential) {
-        (JELLYFIN, Some(Credential::UserPass { username, password })) => {
-            Ok(Signing::Jellyfin { username, password })
-        }
-        (JELLYFIN, Some(Credential::ApiKey(key))) if !key.is_empty() => Ok(Signing::Keyed(key)),
-        (JELLYFIN, _) => Err(unsupported(
-            "it signs a household in through Jellyfin by an administrator's name and password, \
-             and finishes its setup with a key",
-        )),
-        (PLEX, Some(Credential::ApiKey(token))) if token.is_empty() => {
-            Err(unsupported(plex::EMPTY_KEY))
-        }
-        (PLEX, Some(Credential::ApiKey(token))) => Ok(Signing::Plex(Some(token))),
-        (PLEX, None) => Ok(Signing::Plex(None)),
-        (PLEX, Some(Credential::UserPass { .. })) => Err(unsupported(
-            "it signs a household in through Plex by its owner's token",
-        )),
-        (other, _) => Err(unsupported(&format!(
-            "it signs a household in through no identity source spoken to as {other}"
-        ))),
-    }
 }
 
 /// Something Seerr is not asked to do, for `detail`.

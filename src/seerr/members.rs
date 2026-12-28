@@ -4,8 +4,6 @@ use serde::Deserialize;
 
 use super::Seerr;
 
-pub(super) const LINK_MEMBERS: &str = "/user/import-from-jellyfin";
-
 pub(super) const NOT_FOUND: u16 = 404;
 
 pub(super) const MEMBERS: &str = "/user";
@@ -31,6 +29,12 @@ pub(super) struct MemberResource {
     pub(super) permissions: u64,
     #[serde(rename = "plexId", default)]
     pub(super) plex_id: Option<i64>,
+    #[serde(rename = "jellyfinUserId", default)]
+    pub(super) media_server_id: Option<String>,
+    #[serde(rename = "jellyfinUsername", default)]
+    pub(super) media_server_name: Option<String>,
+    #[serde(default)]
+    pub(super) email: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -98,6 +102,13 @@ pub(super) const fn without_approval(permissions: u64) -> u64 {
 #[must_use]
 pub(super) const fn with_approval(permissions: u64) -> u64 {
     permissions | GRANTS_APPROVAL
+}
+
+/// The bits of `permissions` an ordinary member holds of what they may ask for: every way of
+/// asking, and what is approved without anybody seeing it.
+#[must_use]
+pub(super) const fn ordinary(permissions: u64) -> u64 {
+    permissions & (ASKS_AT_ALL | (APPROVES_OWN & !ADMINISTERS))
 }
 
 #[must_use]

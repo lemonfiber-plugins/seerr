@@ -112,11 +112,11 @@ impl Counted {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct MemberSettings {
+pub(super) struct MemberSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     username: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    email: Option<String>,
+    pub(super) email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     locale: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -151,6 +151,21 @@ impl MemberSettings {
         self.tv_quota_days = days;
         self
     }
+
+    /// Held to no limit at all, whatever the household is held to.
+    pub(super) fn unlimited(self) -> Self {
+        self.held_to(None)
+    }
+
+    /// Held to the limits `other` is held to.
+    pub(super) const fn limited_as(mut self, other: &Self) -> Self {
+        self.movie_quota_limit = other.movie_quota_limit;
+        self.movie_quota_days = other.movie_quota_days;
+        self.tv_quota_limit = other.tv_quota_limit;
+        self.tv_quota_days = other.tv_quota_days;
+        self
+    }
+
     /// The four figures of its own, each beside the household's figure for the same thing.
     const fn beside(&self, household: &DefaultQuotas) -> [(Option<u32>, Option<u32>); 4] {
         [
@@ -250,7 +265,7 @@ impl Seerr {
         Ok(Some(held.permissions))
     }
 
-    async fn set_permissions(&self, id: &str, permissions: u64) -> Result<(), Failure> {
+    pub(super) async fn set_permissions(&self, id: &str, permissions: u64) -> Result<(), Failure> {
         let path = format!("{}/{PERMISSIONS}", self.member_path(id)?);
         let body = serde_json::json!({ "permissions": permissions }).to_string();
         let written = self.send(Method::Post, &path, Some(body)).await?;
@@ -319,7 +334,10 @@ async fn following(seerr: &Seerr, held: &MainSettings) -> Result<Vec<MemberResou
 }
 
 /// The path to `id`'s own settings, and what Seerr holds there.
-async fn own_settings(seerr: &Seerr, id: i64) -> Result<(String, MemberSettings), Failure> {
+pub(super) async fn own_settings(
+    seerr: &Seerr,
+    id: i64,
+) -> Result<(String, MemberSettings), Failure> {
     let path = format!("{}/{MEMBER_SETTINGS}", seerr.member_path(&id.to_string())?);
     let response = seerr.send(Method::Get, &path, None).await?;
     let settings = seerr

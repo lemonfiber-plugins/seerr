@@ -187,14 +187,17 @@ async fn no_owner_is_established_from_a_key() {
 
 #[tokio::test]
 async fn an_owner_is_established_by_the_first_sign_in_unless_the_key_already_answers() {
-    let (held, http) = scripted(vec![(200, "{}")]);
+    let (held, http) = scripted(vec![(200, "{}"), (200, SET)]);
     assert!(held.establish(&source("http://jellyfin")).await.is_ok());
     assert_eq!(
         sent(&http)
             .into_iter()
             .map(|(method, path, _)| (method, path))
             .collect::<Vec<_>>(),
-        [(Method::Get, "/api/v1/auth/me".to_owned())]
+        [
+            (Method::Get, "/api/v1/auth/me".to_owned()),
+            (Method::Get, "/api/v1/settings/public".to_owned())
+        ]
     );
     let (fresh, http) = scripted(vec![(403, ""), (200, "{}")]);
     assert!(fresh.establish(&source("http://jellyfin")).await.is_ok());

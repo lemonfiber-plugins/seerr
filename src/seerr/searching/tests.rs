@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use lemonfiber_fixtures::http::{Answer, Fake};
+use lemonfiber_fixtures::support::FixedRandom;
 
 use crate::seerr::Seerr;
 use lemonfiber_ports::http::Method;
@@ -14,6 +15,7 @@ fn service(http: &Arc<Fake>) -> Seerr {
         "http://seerr:5055",
         Arc::new("owner-key".to_owned()),
         &std::env::temp_dir(),
+        Arc::new(FixedRandom(None)),
     )
 }
 

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use lemonfiber_fixtures::http::{Answer, Fake};
 use lemonfiber_fixtures::scratch::Scratch;
+use lemonfiber_fixtures::support::FixedRandom;
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::service::{Failure, RouteOut, RoutingOut};
 use serde_json::{json, Value};
@@ -27,7 +28,13 @@ fn scratch() -> Scratch {
 
 fn seerr_keeping(answers: Vec<Answer>, kept: &Scratch) -> (Seerr, Arc<Fake>) {
     let http = Fake::in_turn(answers);
-    let seerr = Seerr::new(http.clone(), BASE, Arc::new(KEY.to_owned()), kept.path());
+    let seerr = Seerr::new(
+        http.clone(),
+        BASE,
+        Arc::new(KEY.to_owned()),
+        kept.path(),
+        Arc::new(FixedRandom(None)),
+    );
     (seerr, http)
 }
 
