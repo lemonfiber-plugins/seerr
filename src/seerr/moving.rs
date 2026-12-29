@@ -6,6 +6,7 @@
 //! the owner signs in until the address is back. What it held before is noted first, in the
 //! adapter's own directory, and a move cut off anywhere is put right from that note.
 
+use std::future::Future;
 use std::path::Path;
 
 use lemonfiber_adapter_kit::shared::{Shared, SharedName};
@@ -168,9 +169,7 @@ async fn signed_in_again(
         offered: members.unwrap_or(main.media_server_login),
     };
     if members.is_none() {
-        noted(&seerr.kept, &before)
-            .await
-            .map_err(|why| unnoted(seerr, &why))?;
+        kept(seerr, noted(&seerr.kept, &before)).await?;
     }
     let signed_in = match closed(&within).await {
         Ok(()) => signing::again(&within, server, account, settings.email.as_deref()).await,
@@ -183,9 +182,7 @@ async fn signed_in_again(
     let reached = reached_again(&within, &before).await;
     signed_in.and(reached)?;
     if members {
-        untold(&seerr.kept)
-            .await
-            .map_err(|why| unnoted(seerr, &why))?;
+        kept(seerr, untold(&seerr.kept)).await?;
     }
     put_right(&within, &before).await?;
     if members {
@@ -212,9 +209,15 @@ pub(super) async fn mended(seerr: &Seerr) -> Result<(), Failure> {
 async fn put_right(seerr: &Seerr, before: &Before) -> Result<(), Failure> {
     reached_again(seerr, before).await?;
     offered(seerr, before.offered).await?;
-    forgotten(&seerr.kept)
-        .await
-        .map_err(|why| unnoted(seerr, &why))
+    kept(seerr, forgotten(&seerr.kept)).await
+}
+
+/// What `noting` does in Seerr's own directory, refused with why where it did not come through.
+async fn kept(
+    seerr: &Seerr,
+    noting: impl Future<Output = Result<(), Unnoted>> + Send,
+) -> Result<(), Failure> {
+    noting.await.map_err(|why| unnoted(seerr, &why))
 }
 
 /// Seerr reaching the media server it held `before` where it reaches none now, and taking the
@@ -296,8 +299,8 @@ async fn before(directory: &Path) -> Result<Option<Before>, Unnoted> {
 }
 
 /// The note in `directory` taken away.
-async fn forgotten(directory: &Path) -> std::io::Result<()> {
-    tokio::fs::remove_file(directory.join(NOTED)).await
+async fn forgotten(directory: &Path) -> Result<(), Unnoted> {
+    Ok(tokio::fs::remove_file(directory.join(NOTED)).await?)
 }
 
 fn unnoted(seerr: &Seerr, why: &dyn std::fmt::Display) -> Failure {

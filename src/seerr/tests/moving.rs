@@ -511,6 +511,24 @@ async fn over_a_damaged_note_a_key_moves_nobody_and_seerr_stays_as_it_is() {
 }
 
 #[tokio::test]
+async fn over_a_damaged_note_seerr_stays_shut_where_its_page_going_on_cannot_be_noted() {
+    let kept = scratch();
+    assert!(std::fs::write(kept.path().join("moving.json"), "{").is_ok());
+    assert!(std::fs::create_dir(kept.path().join("switched-on.json")).is_ok());
+    let http = Keeping::of(Held::pointed(false), NEVER);
+
+    let moved = adapter(&http, kept.path()).establish(&emby()).await;
+
+    assert!(
+        matches!(&moved, Err(Failure::Refused { detail, .. })
+            if detail.contains("could not be kept or read")),
+        "{moved:?}"
+    );
+    assert_eq!(http.now(), Held::moved(false));
+    assert!(noted(&kept));
+}
+
+#[tokio::test]
 async fn a_note_that_cannot_be_opened_is_not_taken_for_a_damaged_one() {
     let kept = scratch();
     assert!(std::fs::create_dir(kept.path().join("moving.json")).is_ok());
