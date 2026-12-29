@@ -286,6 +286,9 @@ async fn untold(directory: &Path) -> Result<(), Unnoted> {
 
 /// What `directory` holds of a move that was not done, where one was not.
 async fn before(directory: &Path) -> Result<Option<Before>, Unnoted> {
+    if !tokio::fs::try_exists(directory.join(NOTED)).await? {
+        return Ok(None);
+    }
     let contents = Shared::at(directory).read(&SharedName::new(NOTED)?).await?;
     Ok(contents
         .map(|contents| serde_json::from_slice(&contents))
