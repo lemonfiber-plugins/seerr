@@ -64,8 +64,8 @@ async fn a_stopped_seerr_loses_the_secret_its_sessions_are_signed_with_and_nothi
         let (shared, settings) = sharing("sessions-ended", HELD, mode);
         let (seerr, http) = seerr(&shared, stopped());
 
-        assert_eq!(seerr.end_sessions().await, Ok(()));
-        assert_eq!(seerr.end_sessions().await, Ok(()), "a second time");
+        assert!(seerr.end_sessions().await.is_ok());
+        assert!(seerr.end_sessions().await.is_ok(), "a second time");
 
         assert_eq!(
             std::fs::read_to_string(&settings).ok().as_deref(),
