@@ -33,6 +33,7 @@ fn seerr_keeping(answers: Vec<Answer>, kept: &Scratch) -> (Seerr, Arc<Fake>) {
         BASE,
         Arc::new(KEY.to_owned()),
         kept.path(),
+        kept.path(),
         Arc::new(FixedRandom(None)),
     );
     (seerr, http)

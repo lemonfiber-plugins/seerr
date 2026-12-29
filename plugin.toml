@@ -90,6 +90,7 @@ config_path = "/config"
 listens     = 8080
 speaks      = ["request.intake@1"]
 fronts      = "seerr"
+shares_config = "/seerr"
 provides    = ["request.intake"]
 upstream    = { api_key = { secret = "upstream-key" } }
 

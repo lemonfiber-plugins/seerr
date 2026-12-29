@@ -1,5 +1,6 @@
 //! The adapter's process: read the plugin's key, then answer the core until stopped.
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -40,6 +41,7 @@ async fn serve(settings: &Settings) -> Result<(), String> {
             seerr_adapter::adapter::API_KEY,
         )),
         &settings.configuration,
+        Path::new(seerr_adapter::adapter::SHARED),
         Arc::new(lemonfiber_random::Os),
     );
     let seerr = Arc::new(seerr);

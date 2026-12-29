@@ -15,6 +15,7 @@ fn service(http: &Arc<Fake>) -> Seerr {
         "http://seerr:5055",
         Arc::new("owner-key".to_owned()),
         &std::env::temp_dir(),
+        &std::env::temp_dir(),
         Arc::new(FixedRandom(None)),
     )
 }

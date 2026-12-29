@@ -201,6 +201,7 @@ fn adapter(http: &Arc<Keeping>, kept: &Path) -> Seerr {
         "http://seerr:5055",
         Arc::new("owner-key".to_owned()),
         kept,
+        kept,
         Arc::new(FixedRandom(None)),
     )
 }

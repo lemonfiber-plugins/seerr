@@ -32,6 +32,7 @@ mod plex;
 mod records;
 mod routing;
 mod searching;
+mod sessions;
 mod signing;
 mod targets;
 
@@ -209,9 +210,12 @@ fn bits(occasions: &BTreeSet<Occasion>) -> u32 {
 
 /// A client for one Seerr, presenting the key `held` supplies on every call.
 pub struct Seerr {
+    http: Arc<dyn Http>,
     endpoint: Arc<Endpoint>,
     held: Arc<dyn Holding>,
     kept: PathBuf,
+    /// Seerr's own configuration directory.
+    shared: PathBuf,
     random: Arc<dyn Random>,
     /// Held while its owner moves to another media server, or a move cut off is put right.
     moving: Arc<Mutex<()>>,
@@ -221,20 +225,23 @@ pub struct Seerr {
 
 impl Seerr {
     /// The Seerr reached at `base` over `http`, asked with the key `held` supplies, the
-    /// adapter keeping what it keeps of Seerr's route out of the machine in `kept` and
-    /// making what it makes from `random`.
+    /// adapter keeping what it keeps of Seerr's route out of the machine in `kept`, finding
+    /// Seerr's own configuration directory at `shared` and making what it makes from `random`.
     #[must_use]
     pub fn new(
         http: Arc<dyn Http>,
         base: impl Into<String>,
         held: Arc<dyn Holding>,
         kept: &Path,
+        shared: &Path,
         random: Arc<dyn Random>,
     ) -> Self {
         Self {
-            endpoint: Arc::new(Endpoint::new(http, base, SERVICE)),
+            endpoint: Arc::new(Endpoint::new(Arc::clone(&http), base, SERVICE)),
+            http,
             held,
             kept: kept.to_path_buf(),
+            shared: shared.to_path_buf(),
             random,
             moving: Arc::new(Mutex::new(())),
             mends: true,
@@ -244,9 +251,11 @@ impl Seerr {
     /// This Seerr as the move of its owner asks it, whose calls wait for no move.
     fn within(&self) -> Self {
         Self {
+            http: Arc::clone(&self.http),
             endpoint: Arc::clone(&self.endpoint),
             held: Arc::clone(&self.held),
             kept: self.kept.clone(),
+            shared: self.shared.clone(),
             random: Arc::clone(&self.random),
             moving: Arc::clone(&self.moving),
             mends: false,
@@ -265,18 +274,30 @@ impl Seerr {
 
     /// Whether Seerr answers its status, which it serves without a key.
     pub async fn answers(&self) -> bool {
-        let request = Request {
+        self.http
+            .send(&self.asking_status())
+            .await
+            .is_ok_and(|response| response.is_success())
+    }
+
+    /// Whether anything stands where Seerr answers: any answer at all, or a connection taken.
+    async fn still_there(&self) -> bool {
+        self.http
+            .send(&self.asking_status())
+            .await
+            .map_or_else(|unreached| unreached.connected, |_| true)
+    }
+
+    /// The request for Seerr's status.
+    fn asking_status(&self) -> Request {
+        Request {
             method: Method::Get,
             url: self.endpoint.url(&format!("{API}{STATUS}")),
             headers: Vec::new(),
             body: None,
             pinned: None,
             deadline: None,
-        };
-        self.endpoint
-            .send(&request)
-            .await
-            .is_ok_and(|response| response.is_success())
+        }
     }
 
     fn request(
@@ -536,6 +557,10 @@ impl Requests for Seerr {
 
     async fn minted_as(&self) -> Result<String, Failure> {
         Ok(MINTED_AS.to_owned())
+    }
+
+    async fn end_sessions(&self) -> Result<(), Failure> {
+        sessions::ended(self, &self.shared).await
     }
 
     async fn link_members(&self, members: &[String]) -> Result<(), Failure> {

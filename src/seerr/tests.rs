@@ -73,6 +73,7 @@ mod client {
             BASE,
             Arc::new(held),
             &std::env::temp_dir().join("seerr-keeps-nothing"),
+            &std::env::temp_dir().join("seerr-keeps-nothing"),
             Arc::new(FixedRandom(random)),
         )
     }
@@ -308,6 +309,7 @@ mod client {
             assert!(seerr.set_quota(misshapen, None).await.is_err());
             assert!(seerr.approves_own(misshapen, true).await.is_err());
             assert!(seerr.hold_requests(misshapen).await.is_err());
+            assert!(seerr.may_ask(misshapen).await.is_err());
             assert!(http.requests().is_empty(), "{misshapen:?}");
         }
     }
@@ -658,6 +660,34 @@ mod client {
             .hold_requests("7")
             .await
             .is_err());
+    }
+
+    /// Whatever the account holds, what may be taken is what holding it back takes, and
+    /// saying so reads once and writes nothing.
+    #[tokio::test]
+    async fn what_somebody_may_ask_for_is_what_holding_them_back_takes_and_nothing_is_written() {
+        for (status, held, taken) in [
+            (200, r#"{"permissions":288}"#, 32),
+            (200, r#"{"permissions":256}"#, 0),
+            (200, r#"{"permissions":34}"#, 0),
+            (404, "", 0),
+        ] {
+            let (seerr, http) = scripted(vec![(status, held)]);
+            assert_eq!(
+                seerr.may_ask("7").await.ok().map(|held| held.taken),
+                Some(taken),
+                "{held}"
+            );
+            let path = "/api/v1/user/7/settings/permissions".to_owned();
+            assert_eq!(sent(&http), [(Method::Get, path, None)]);
+            let (seerr, _) = scripted(vec![(status, held), (200, "{}")]);
+            assert_eq!(
+                seerr.hold_requests("7").await.ok().map(|held| held.taken),
+                Some(taken),
+                "{held}"
+            );
+        }
+        assert!(scripted(vec![(500, "")]).0.may_ask("7").await.is_err());
     }
 
     #[tokio::test]
