@@ -85,8 +85,12 @@ fn a_link_is_never_followed_and_nothing_else_in_the_directory_is_touched() {
 }
 
 #[test]
-fn a_directory_that_is_not_there_is_an_error() {
+fn a_directory_that_is_not_there_or_is_none_is_an_error() {
     let seerr = Scratch::new("listing-nowhere");
 
     assert!(kept(&seerr.path().join("gone"), false).is_err());
+
+    let plain = seerr.path().join("plain");
+    assert!(std::fs::write(&plain, "a file").is_ok());
+    assert!(kept(&plain, false).is_err());
 }
