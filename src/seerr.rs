@@ -56,6 +56,9 @@ const CONTENT_TYPE: &str = "Content-Type";
 
 const STATUS: &str = "/status";
 
+/// What Seerr says of itself to anybody.
+const PUBLIC: &str = "/settings/public";
+
 /// The account Seerr answers a call as.
 const OWN_ACCOUNT: &str = "/auth/me";
 
@@ -291,9 +294,14 @@ impl Seerr {
 
     /// The request for Seerr's status.
     fn asking_status(&self) -> Request {
+        self.unkeyed(STATUS)
+    }
+
+    /// The request for what Seerr serves at `path` without a key.
+    fn unkeyed(&self, path: &str) -> Request {
         Request {
             method: Method::Get,
-            url: self.endpoint.url(&format!("{API}{STATUS}")),
+            url: self.endpoint.url(&format!("{API}{path}")),
             headers: Vec::new(),
             body: None,
             pinned: None,
@@ -366,7 +374,7 @@ impl Seerr {
     }
 
     async fn public_settings(&self) -> Result<PublicSettings, Failure> {
-        let response = self.send(Method::Get, "/settings/public", None).await?;
+        let response = self.send(Method::Get, PUBLIC, None).await?;
         self.endpoint
             .decode(&response, "the public settings could not be read")
     }
@@ -474,6 +482,10 @@ impl Requests for Seerr {
             Due::Nothing | Due::Number | Due::Refused(_) => Ok(false),
             Due::Untold(failure) => Err(failure),
         }
+    }
+
+    async fn owned(&self) -> Result<bool, Failure> {
+        signing::owned(self).await
     }
 
     async fn configure_identity(&self, source: &IdentitySource) -> Result<(), Failure> {

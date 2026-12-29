@@ -332,3 +332,33 @@ async fn an_owner_not_due_a_sign_in_is_signed_in_nowhere() {
     assert!(seerr.establish(&source).await.is_ok());
     assert!(written(&http).is_empty());
 }
+
+/// **Seerr is said to have no owner only where it says so itself**: not where it refuses the
+/// key though it was set up, not while it starts, and not over an answer that leaves it out.
+#[tokio::test]
+async fn seerr_has_no_owner_only_where_it_says_so_itself() {
+    let fresh = r#"{"initialized":false,"mediaServerType":4}"#;
+    for (answers, owned, asked) in [
+        (vec![(200, fresh), (403, "")], Some(false), 2),
+        (vec![(200, fresh), (200, AT_JELLYFIN)], Some(true), 2),
+        (vec![(200, JELLYFIN)], Some(true), 1),
+        (vec![(503, "")], None, 1),
+        (vec![(200, "starting")], None, 1),
+        (vec![(200, r#"{"mediaServerType":4}"#)], None, 1),
+        (vec![(403, "")], None, 1),
+        (vec![(200, fresh), (503, "")], None, 2),
+    ] {
+        let said = format!("{answers:?}");
+        let (seerr, http) = scripted(answers);
+        assert_eq!(seerr.owned().await.ok(), owned, "{said}");
+        let requests = http.requests();
+        assert_eq!(requests.len(), asked, "{said}");
+        assert!(
+            requests
+                .first()
+                .is_some_and(|first| first.headers.is_empty()
+                    && first.url.ends_with("/api/v1/settings/public")),
+            "{said}"
+        );
+    }
+}
