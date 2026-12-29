@@ -31,7 +31,7 @@ time.sleep(5); idle(); time.sleep(5); held('made')
 print('SCHEDULE',[(t['Name'],t['Triggers']) for t in call(m['base'],'GET','/ScheduledTasks',Authorization=m['auth'])[1] if t.get('Key')=='RefreshLibrary'])
 import base64,hashlib,struct,zlib
 LIGHT='?Recursive=false&MetadataRefreshMode=None&ImageRefreshMode=None&ReplaceAllMetadata=false&ReplaceAllImages=false'
-WAYS={'Fargo':LIGHT,'Lost':LIGHT,'Chernobyl':LIGHT,'Succession':None}; ROOT={'Chernobyl':'plain'}
+WAYS={'Lost':LIGHT,'Succession':None}; ROOT={'Chernobyl':'plain'}
 for n in WAYS: show(ROOT.get(n,'still'),n,'Season 01',[1,2])
 print('look',look()); time.sleep(3); idle(); time.sleep(15)
 def png(r,g,b):
@@ -54,8 +54,9 @@ for n in WAYS:
 for n in WAYS:
     for x in [x for x in call(m['base'],'GET','/Items?Recursive=true&IncludeItemTypes=Episode',Authorization=m['auth'])[1].get('Items',[]) if x.get('SeriesId')==ids[n]][:1]:
         e=item(x['Id']); e.update(Name=f'My own episode of {n}',Overview='An episode by hand',LockedFields=['Name']); print('change episode',n,call(m['base'],'POST',f"/Items/{x['Id']}",e,Authorization=m['auth'])[0])
-time.sleep(10); idle(); sh('sudo','chmod','-R','a+rwX',str(DATA)); own=DATA/'still'/'Lost'/'Season 01'/'season.nfo'
-print('THE SEASON FILE',own.read_text() if own.exists() else 'none'); own.write_text(own.read_text().replace('<season>','<season>\n  <plot>Written by the owner</plot>\n  <mine>kept</mine>',1) if own.exists() else '<season><plot>Written by the owner</plot><mine>kept</mine></season>'); MINE=own.read_text()
+time.sleep(10); idle(); sh('sudo','chmod','-R','a+rwX',str(DATA)); own={n:DATA/'still'/n/'Season 01'/'season.nfo' for n in WAYS}
+for f in own.values(): f.write_text(f.read_text().replace('<season>','<season>\n  <mine>kept</mine>',1).replace('<plot />','<plot>Written by the owner</plot>').replace('<plot></plot>','<plot>Written by the owner</plot>').replace('<title>','<title>My own '))
+MINE={n:f.read_text() for n,f in own.items()}; print('OWN',repr(MINE['Lost']))
 time.sleep(1); sh('sudo','chmod','-R','a+rwX',str(DATA)); WAS={n:whole(ids[n]) for n in WAYS}; ON={n:files(n) for n in WAYS}
 print('WAS',WAS['Chernobyl']); print('FILES',list(ON['Chernobyl']))
 def has(i): return tuple(len(call(m['base'],'GET',f'/Shows/{i}/{k}',Authorization=m['auth'])[1].get('Items',[])) for k in('Seasons','Episodes'))
@@ -67,5 +68,5 @@ def compared(n,label,ask):
     print('ASKED',n,label,r,'| season, episodes',before,'->',has(i),'after %.0f s'%took,'| SERIES','kept' if now['series']==WAS[n]['series'] else 'CHANGED '+str((WAS[n]['series'],now['series'])),'| EPISODES','kept' if now['episodes']==WAS[n]['episodes'] else 'CHANGED '+str((WAS[n]['episodes'],now['episodes'])),'| FILES','kept' if on==ON[n] else f'new {new} gone {gone} changed {other} written again {touched}',flush=True)
 for n,way in WAYS.items():
     if way: compared(n,'light',lambda: call(m['base'],'POST',f'/Items/{ids[n]}/Refresh{way}',Authorization=m['auth'])[0])
-print('THE OWNERS SEASON FILE','kept' if own.read_text()==MINE else 'CHANGED TO '+own.read_text())
 compared('Succession','a whole look, nothing else',look)
+for n,f in own.items(): print('AFTERWARDS',n,'kept' if f.read_text()==MINE[n] else repr(f.read_text()))
