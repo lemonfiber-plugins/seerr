@@ -1,6 +1,7 @@
 import json,subprocess,sys,time,urllib.request,urllib.error,http.cookiejar
 EMBY='docker.io/emby/embyserver@sha256:71bbeb6916beea15ccd81c4ea85de0b5e83bce3ee8584dc66a313aef16df3a09'
-JF='docker.io/jellyfin/jellyfin@sha256:aefb67e6a7ff1debdd154a78a7bbb780fd0c873d8639210a7f6a2016ad2b35db'
+import os
+JF=os.environ.get('JF_IMAGE') or 'docker.io/jellyfin/jellyfin@sha256:aefb67e6a7ff1debdd154a78a7bbb780fd0c873d8639210a7f6a2016ad2b35db'
 SEERR='ghcr.io/seerr-team/seerr@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2'
 NET='msvc-lab'; KEY='lab-key-0123456789abcdef'; PW='lab-owner-pw-1'; APW='lab-ana-pw-1'; EPW='lab-ana-pw-2'
 MB='MediaBrowser Client="lab", Device="lab", DeviceId="lab", Version="1.0"'
