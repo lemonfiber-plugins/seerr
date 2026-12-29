@@ -48,6 +48,9 @@ const DAMAGED: &str = "nobody can sign in to Seerr through the media server: wha
 const PAGE_ON: &str = "what Seerr held before its owner was moved was lost, so its page signs the \
      household in through the media server again, whether or not somebody had switched that off";
 
+const UNNAMED: &str = "Seerr's owner has yet to sign in on the media server it reaches, and no \
+     name and password was handed over for that";
+
 const NOT_NOTED: &str = "what Seerr held before its owner moves could not be kept or read";
 
 /// Seerr's owner, as Seerr answers its own key.
@@ -78,57 +81,97 @@ struct Before {
     offered: bool,
 }
 
-/// Seerr's owner, whom it named in `answered`, held to the media server `source` is: signed
-/// in there again where the account it has is another media server's. An owner that is no
-/// media server's account is left as it is, and one Seerr reaches another address for than
-/// `source` names is refused.
-pub(super) async fn owner(
+/// What stands between Seerr's owner and the media server a source names.
+pub(super) enum Due {
+    /// Nothing: the owner has an account there, or none of any media server's.
+    Nothing,
+    /// The number Seerr takes that media server for.
+    Number,
+    /// The owner's own sign-in there, with a name and a password.
+    SignIn,
+    /// What Seerr's owner is left as they are for.
+    Refused(&'static str),
+    /// Whether the owner has an account there, which Seerr could not read for this.
+    Untold(Failure),
+}
+
+/// What Seerr's owner, whom it named in `answered`, is due before they are held to the media
+/// server `source` is, which is `server`; nothing is written and nobody signed in.
+pub(super) async fn due(
     seerr: &Seerr,
     source: &IdentitySource,
+    server: Server,
     answered: &Response,
-) -> Result<(), Failure> {
-    let Signing::Named { server, account } = signing(source)? else {
-        return Ok(());
-    };
+) -> Result<Due, Failure> {
     let owner: Owner = seerr
         .endpoint
         .decode(answered, "Seerr's owner could not be read")?;
     let held = seerr.public_settings().await?.media_server_type;
     if held == Some(plex::PLEX_SERVER_TYPE) {
-        return Err(seerr.endpoint.refused(SIGNED_IN_THROUGH_PLEX));
+        return Ok(Due::Refused(SIGNED_IN_THROUGH_PLEX));
     }
     let Some(id) = owner.jellyfin_user_id else {
+        return Ok(Due::Nothing);
+    };
+    if let Some(why) = elsewhere(seerr, source).await? {
+        return Ok(Due::Refused(why));
+    }
+    let accounts = match accounts::there(seerr).await {
+        Ok(accounts) => accounts,
+        Err(failure) if held == Some(server.number()) => return Ok(Due::Untold(failure)),
+        Err(failure) => return Err(failure),
+    };
+    Ok(if !accounts::holds(&accounts, &id) {
+        Due::SignIn
+    } else if held == Some(server.number()) {
+        Due::Nothing
+    } else if owner.user_type == Some(server.of_an_account()) {
+        Due::Number
+    } else {
+        Due::Refused(AT_ANOTHER)
+    })
+}
+
+/// Seerr's owner, whom it named in `answered`, held to the media server `source` is: signed
+/// in there again where the account it has is another media server's, which takes the name
+/// and password `source` carries. An owner that is no media server's account is left as it
+/// is, and one Seerr reaches another address for than `source` names is refused.
+pub(super) async fn owner(
+    seerr: &Seerr,
+    source: &IdentitySource,
+    answered: &Response,
+) -> Result<(), Failure> {
+    let Some(server) = signing::server(source)? else {
         return Ok(());
     };
-    there(seerr, source).await?;
-    let accounts = match accounts::there(seerr).await {
-        Err(_) if held == Some(server.number()) => return Ok(()),
-        there => there?,
-    };
-    if !accounts::holds(&accounts, &id) {
-        return signed_in_again(seerr, server, account, None).await;
-    }
-    if held == Some(server.number()) {
-        Ok(())
-    } else if owner.user_type == Some(server.of_an_account()) {
-        numbered(seerr, server.number()).await
-    } else {
-        Err(seerr.endpoint.refused(AT_ANOTHER))
+    match due(seerr, source, server, answered).await? {
+        Due::Nothing | Due::Untold(_) => Ok(()),
+        Due::Number => numbered(seerr, server.number()).await,
+        Due::Refused(why) => Err(seerr.endpoint.refused(why)),
+        Due::SignIn => match signing(source) {
+            Ok(Signing::Named { account, .. }) => {
+                signed_in_again(seerr, server, account, None).await
+            }
+            _ => Err(seerr.endpoint.refused(UNNAMED)),
+        },
     }
 }
 
-/// Seerr reaching the media server at the address `source` names, refused where it reaches
-/// another one or none.
-async fn there(seerr: &Seerr, source: &IdentitySource) -> Result<(), Failure> {
+/// Why the owner of a Seerr that reaches another address than `source` names, or none, is
+/// left as they are.
+async fn elsewhere(
+    seerr: &Seerr,
+    source: &IdentitySource,
+) -> Result<Option<&'static str>, Failure> {
     let named = seerr.reached(&source.at)?;
     let held = seerr.held_server().await?;
-    if held.is(&named) {
-        Ok(())
+    Ok(if held.is(&named) {
+        None
     } else if held.ip.is_empty() {
-        Err(seerr.endpoint.refused(NOWHERE))
+        Some(NOWHERE)
     } else {
-        Err(seerr.endpoint.refused(AT_ANOTHER))
-    }
+        Some(AT_ANOTHER)
+    })
 }
 
 /// Whether a move was cut off and the note of what Seerr held before it cannot be made out.
@@ -145,7 +188,9 @@ pub(super) async fn anew(seerr: &Seerr, source: &IdentitySource) -> Result<(), F
     let Signing::Named { server, account } = signing(source)? else {
         return Err(seerr.endpoint.refused(DAMAGED));
     };
-    there(seerr, source).await?;
+    if let Some(why) = elsewhere(seerr, source).await? {
+        return Err(seerr.endpoint.refused(why));
+    }
     signed_in_again(seerr, server, account, Some(source.members_sign_in)).await
 }
 

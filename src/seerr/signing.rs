@@ -77,6 +77,24 @@ pub(super) enum Signing<'a> {
     Plex(Option<&'a str>),
 }
 
+/// The media server `source` is, by a name and a password on which Seerr's owner signs in, or
+/// none for Plex, where they sign in with no password; refused for any other.
+pub(super) fn server(source: &IdentitySource) -> Result<Option<Server>, Failure> {
+    match source.protocol.0.as_str() {
+        PLEX => Ok(None),
+        protocol => Server::named(protocol)
+            .map(Some)
+            .ok_or_else(|| unknown(protocol)),
+    }
+}
+
+/// The refusal of an identity source spoken to as `protocol`.
+fn unknown(protocol: &str) -> Failure {
+    unsupported(&format!(
+        "it signs a household in through no identity source spoken to as {protocol}"
+    ))
+}
+
 /// How Seerr's owner signs in through `source`, refused for an identity source or a
 /// credential it does not sign in with.
 pub(super) fn signing(source: &IdentitySource) -> Result<Signing<'_>, Failure> {
@@ -103,9 +121,7 @@ pub(super) fn signing(source: &IdentitySource) -> Result<Signing<'_>, Failure> {
         (PLEX, Some(Credential::UserPass { .. })) => Err(unsupported(
             "it signs a household in through Plex by its owner's token",
         )),
-        (other, _) => Err(unsupported(&format!(
-            "it signs a household in through no identity source spoken to as {other}"
-        ))),
+        (other, _) => Err(unknown(other)),
     }
 }
 

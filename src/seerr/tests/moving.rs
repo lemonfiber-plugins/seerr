@@ -421,6 +421,20 @@ async fn a_damaged_note_stays_until_everything_is_right_and_seerr_opens_to_nobod
 }
 
 #[tokio::test]
+async fn over_a_damaged_note_the_owner_has_yet_to_sign_in() {
+    let kept = Scratch::new("seerr-damaged-due");
+    assert!(std::fs::write(kept.path().join("moving.json"), "{").is_ok());
+    let http = Keeping::of(Held::moved(false), usize::MAX);
+    let source = IdentitySource {
+        credential: None,
+        ..emby()
+    };
+    let due = adapter(&http, kept.path()).owner_due(&source).await;
+    assert_eq!(due.ok(), Some(true));
+    assert!(kept.path().join("moving.json").exists());
+}
+
+#[tokio::test]
 async fn over_a_damaged_note_a_refused_sign_in_leaves_seerr_shut_and_the_note_there() {
     let kept = scratch();
     assert!(std::fs::write(kept.path().join("moving.json"), "{").is_ok());

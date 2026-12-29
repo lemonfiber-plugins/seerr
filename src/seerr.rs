@@ -37,6 +37,7 @@ mod signing;
 mod targets;
 
 use members::{approves_own, MemberResource, MEMBERS, NOT_FOUND};
+use moving::Due;
 pub use plex::PLEX;
 use records::{RequestPage, RequestRecord, REQUEST_PAGE};
 use signing::{offered, signing, Signing};
@@ -451,6 +452,27 @@ impl Requests for Seerr {
             Signing::Keyed(..) => Err(unsupported(OWNER_FROM_A_SIGN_IN)),
             Signing::Plex(Some(token)) => plex::signed_in(self, token).await,
             Signing::Plex(None) => Err(self.endpoint.refused(plex::OWNER_SIGNS_IN)),
+        }
+    }
+
+    async fn owner_due(&self, source: &IdentitySource) -> Result<bool, Failure> {
+        let Some(server) = signing::server(source)? else {
+            return Ok(false);
+        };
+        if moving::damaged(self).await {
+            return Ok(true);
+        }
+        self.mended().await?;
+        let answered = self.send(Method::Get, OWN_ACCOUNT, None).await?;
+        match self.endpoint.expect_success(&answered) {
+            Ok(()) => {}
+            Err(Failure::Unauthorised { .. }) => return Ok(true),
+            Err(failure) => return Err(failure),
+        }
+        match moving::due(self, source, server, &answered).await? {
+            Due::SignIn => Ok(true),
+            Due::Nothing | Due::Number | Due::Refused(_) => Ok(false),
+            Due::Untold(failure) => Err(failure),
         }
     }
 
