@@ -411,6 +411,9 @@ impl Requests for Seerr {
     }
 
     async fn establish(&self, source: &IdentitySource) -> Result<(), Failure> {
+        if moving::damaged(self).await {
+            return moving::anew(self, source).await;
+        }
         self.mended().await?;
         let answered = self.send(Method::Get, OWN_ACCOUNT, None).await?;
         match self.endpoint.expect_success(&answered) {
