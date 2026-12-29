@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use lemonfiber_fixtures::scratch::Scratch;
 use lemonfiber_fixtures::support::FixedRandom;
 use lemonfiber_ports::http::{Http, Method, Request, Response, Unreachable};
-use lemonfiber_ports::service::{Failure, IdentitySource, Protocol, Requests};
+use lemonfiber_ports::service::{Endpoint, Failure, IdentitySource, Protocol, Requests};
 use serde_json::{json, Value};
 
 use super::super::Seerr;
@@ -445,8 +445,39 @@ async fn over_a_damaged_note_a_seerr_reaching_nothing_is_not_opened_and_stays_as
 
     let moved = adapter(&http, kept.path()).establish(&emby()).await;
 
-    assert!(matches!(moved, Err(Failure::Refused { .. })), "{moved:?}");
+    assert!(
+        matches!(&moved, Err(Failure::Refused { detail, .. })
+            if detail.contains("reaches no media server") && !detail.contains("another")),
+        "{moved:?}"
+    );
     assert_eq!(http.now(), nowhere);
     assert_eq!(http.opened.load(Ordering::Relaxed), 0);
     assert!(noted(&kept));
+}
+
+#[tokio::test]
+async fn over_a_damaged_note_a_seerr_pointed_at_the_chosen_server_again_is_put_right() {
+    let kept = scratch();
+    assert!(std::fs::write(kept.path().join("moving.json"), "{").is_ok());
+    let nowhere = Held {
+        host: String::new(),
+        number: 3,
+        ..Held::pointed(false)
+    };
+    let http = Keeping::of(nowhere, NEVER);
+    let seerr = adapter(&http, kept.path());
+    let route = Endpoint {
+        host: "request-gate".to_owned(),
+        port: 8080,
+        base: "/emby".to_owned(),
+    };
+
+    assert!(seerr.establish(&emby()).await.is_err());
+    assert!(seerr.link_media_server(&route, "a-new-token").await.is_ok());
+    let moved = seerr.establish(&emby()).await;
+
+    assert!(moved.is_ok(), "{moved:?}");
+    assert_eq!(http.now(), Held::moved(true));
+    assert_eq!(http.opened.load(Ordering::Relaxed), 0);
+    assert!(!noted(&kept));
 }
