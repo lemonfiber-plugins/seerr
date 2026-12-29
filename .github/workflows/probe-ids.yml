@@ -1,0 +1,22 @@
+name: probe-ids
+on:
+  push:
+    branches: [probe/provider-ids]
+permissions:
+  contents: read
+jobs:
+  ids:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [emby, jellyfin]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null
+      - run: |
+          python3 -c "import sys; sys.path.insert(0,'probe'); import lab; print(lab.EMBY, lab.JF, sep='\n')" | xargs -n1 docker pull -q
+          python3 -u probe/ids.py ${{ matrix.kind }}
