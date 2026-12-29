@@ -424,7 +424,7 @@ async fn plex_is_signed_in_through_by_a_token_and_jellyfin_by_a_name_and_passwor
         ..plex(ROUTE, "")
     };
     let other = IdentitySource {
-        protocol: Protocol("emby".to_owned()),
+        protocol: Protocol("kodi".to_owned()),
         ..plex(ROUTE, "a-key")
     };
     let keyless = IdentitySource {

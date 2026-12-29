@@ -24,7 +24,13 @@ fn a_field_reads_as_the_occasions_it_names_and_whether_it_holds_others() {
     assert!(both.others);
 }
 
+mod carrying;
+
+mod emby;
+
 mod identity;
+
+mod moving;
 
 mod plex;
 
@@ -34,6 +40,7 @@ mod client {
     use std::sync::Arc;
 
     use lemonfiber_fixtures::http::{Answer, Fake};
+    use lemonfiber_fixtures::support::FixedRandom;
     use lemonfiber_ports::http::Method;
     use lemonfiber_ports::media::Kind;
     use lemonfiber_ports::service::{
@@ -51,13 +58,27 @@ mod client {
 
     const MEMBER: &str = "a7f3a7f3a7f3a7f3a7f3a7f3a7f3a7f3";
 
-    pub(super) fn seerr(http: &Arc<Fake>) -> Seerr {
+    fn holding(http: Arc<Fake>, held: impl Held + 'static) -> Seerr {
+        drawing(http, held, Some(vec![0xab; 32]))
+    }
+
+    /// A Seerr client the system gives `random`.
+    pub(super) fn drawing(
+        http: Arc<Fake>,
+        held: impl Held + 'static,
+        random: Option<Vec<u8>>,
+    ) -> Seerr {
         Seerr::new(
-            http.clone(),
+            http,
             BASE,
-            Arc::new(KEY.to_owned()),
-            &std::env::temp_dir(),
+            Arc::new(held),
+            &std::env::temp_dir().join("seerr-keeps-nothing"),
+            Arc::new(FixedRandom(random)),
         )
+    }
+
+    pub(super) fn seerr(http: &Arc<Fake>) -> Seerr {
+        holding(http.clone(), KEY.to_owned())
     }
 
     pub(super) fn scripted(replies: Vec<(u16, &'static str)>) -> (Seerr, Arc<Fake>) {
@@ -137,9 +158,7 @@ mod client {
     #[tokio::test]
     async fn without_a_key_nothing_is_asked_and_the_refusal_says_why() {
         let http = Fake::silent();
-        let refused = Seerr::new(http.clone(), BASE, Arc::new(Nothing), &std::env::temp_dir())
-            .initialized()
-            .await;
+        let refused = holding(http.clone(), Nothing).initialized().await;
         assert!(matches!(&refused, Err(Failure::Refused { detail, .. })
             if detail == "this adapter holds no key for Seerr: upstream.json could not be read: not found"));
         assert!(http.requests().is_empty());
@@ -148,25 +167,12 @@ mod client {
     #[tokio::test]
     async fn it_answers_while_its_status_answers_without_a_key() {
         let up = Fake::always(Answer::reply(200, "{}"));
-        assert!(
-            Seerr::new(up.clone(), BASE, Arc::new(Nothing), &std::env::temp_dir())
-                .answers()
-                .await
-        );
+        assert!(holding(up.clone(), Nothing).answers().await);
         assert!(up
             .requests()
             .iter()
             .all(|one| one.url == format!("{BASE}/api/v1/status") && one.headers.is_empty()));
-        assert!(
-            !Seerr::new(
-                Fake::silent(),
-                BASE,
-                Arc::new(Nothing),
-                &std::env::temp_dir()
-            )
-            .answers()
-            .await
-        );
+        assert!(!holding(Fake::silent(), Nothing).answers().await);
     }
 
     #[tokio::test]
@@ -219,10 +225,18 @@ mod client {
 
     #[tokio::test]
     async fn members_are_linked_by_their_identity_source_ids_and_nobody_is_nothing_to_send() {
-        let (seerr, http) = scripted(vec![(200, r#"{"mediaServerType":2}"#), (201, "[]")]);
+        let (seerr, http) = scripted(vec![
+            (200, r#"{"mediaServerType":2}"#),
+            (200, r#"{"pageInfo":{"results":0},"results":[]}"#),
+            (
+                200,
+                r#"[{"username":"operator","id":"e4fd703ba2764006a93620baa2ec52a2"}]"#,
+            ),
+            (201, "[]"),
+        ]);
         assert!(seerr.link_members(&[MEMBER.to_owned()]).await.is_ok());
         assert_eq!(
-            sent(&http).get(1),
+            sent(&http).get(3),
             Some(&(
                 Method::Post,
                 "/api/v1/user/import-from-jellyfin".to_owned(),

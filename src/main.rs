@@ -40,18 +40,22 @@ async fn serve(settings: &Settings) -> Result<(), String> {
             seerr_adapter::adapter::API_KEY,
         )),
         &settings.configuration,
+        Arc::new(lemonfiber_random::Os),
     );
+    let seerr = Arc::new(seerr);
+    let starting = Arc::clone(&seerr);
+    tokio::spawn(async move {
+        if let Err(why) = starting.mended().await {
+            eprintln!("seerr-adapter: a move of Seerr's owner is not put right yet: {why}");
+        }
+    });
     let listener = tokio::net::TcpListener::bind(&settings.listen)
         .await
         .map_err(|why| format!("{} could not be listened on: {why}", settings.listen))?;
     eprintln!("seerr-adapter: answering on {}", settings.listen);
-    lemonfiber_adapter_kit::serving(
-        seerr_adapter::adapter::kit(key, Arc::new(seerr)),
-        listener,
-        stopped(),
-    )
-    .await
-    .map_err(|why| format!("serving stopped: {why}"))
+    lemonfiber_adapter_kit::serving(seerr_adapter::adapter::kit(key, seerr), listener, stopped())
+        .await
+        .map_err(|why| format!("serving stopped: {why}"))
 }
 
 async fn health(settings: &Settings) -> Result<(), String> {

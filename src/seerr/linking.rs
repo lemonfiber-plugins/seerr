@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Reached, Seerr};
 use lemonfiber_ports::http::Method;
@@ -17,6 +17,41 @@ struct LinkResource {
     url_base: String,
     #[serde(default)]
     api_key: String,
+}
+
+/// Where Seerr reaches the media server and the key it presents there, as it holds them.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Held {
+    ip: String,
+    port: u16,
+    #[serde(default)]
+    use_ssl: Option<bool>,
+    #[serde(default)]
+    url_base: Option<String>,
+    api_key: String,
+}
+
+impl Held {
+    /// Whether it names no address at all.
+    pub(super) const fn is_nowhere(&self) -> bool {
+        self.ip.is_empty()
+    }
+}
+
+/// How Seerr reaches the media server now.
+pub(super) async fn held(seerr: &Seerr) -> Result<Held, Failure> {
+    let response = seerr.send(Method::Get, LINK, None).await?;
+    seerr
+        .endpoint
+        .decode(&response, "the media server Seerr holds could not be read")
+}
+
+/// Seerr reaching the media server as `held` says.
+pub(super) async fn put_back(seerr: &Seerr, held: &Held) -> Result<(), Failure> {
+    let body = serde_json::to_string(held).unwrap_or_default();
+    let written = seerr.send(Method::Post, LINK, Some(body)).await?;
+    seerr.endpoint.expect_success(&written)
 }
 
 pub(super) async fn media_server_link(seerr: &Seerr) -> Result<MediaServerLink, Failure> {

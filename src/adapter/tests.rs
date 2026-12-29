@@ -4,6 +4,7 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use lemonfiber_contract::adapter::{about_path, ready_path, About};
 use lemonfiber_fixtures::http::{Answer, Fake};
+use lemonfiber_fixtures::support::FixedRandom;
 use tower::ServiceExt as _;
 
 use super::{about, kit, DIGEST, RELEASE, UPSTREAM};
@@ -19,6 +20,7 @@ fn seerr(fake: &Arc<Fake>) -> Arc<Seerr> {
         "http://seerr:5055",
         Arc::new(('a'..='p').collect::<String>()),
         &std::env::temp_dir(),
+        Arc::new(FixedRandom(None)),
     ))
 }
 
