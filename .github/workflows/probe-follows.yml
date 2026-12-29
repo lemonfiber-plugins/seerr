@@ -30,5 +30,10 @@ jobs:
           echo "SONARR_ADAPTER=ghcr.io/lemonfiber-plugins/sonarr@sha256:8897bcf59767ee6586edf984d3b25687521abe6a93ebb4fe6796ef0a990d2671" >> "$GITHUB_ENV"
           echo "EGRESS_IMAGE=ghcr.io/lemonfiber/egress:main-138d85355e5f" >> "$GITHUB_ENV"
           echo "GATE_IMAGE=ghcr.io/lemonfiber/request-gate@sha256:53baae12432a3d4e765c412f7a865b3d4a72b0dde5b38cc3c53380ffb62987c7" >> "$GITHUB_ENV"
-          python3 -c "import sys; sys.path.insert(0,'probe'); import lab; print(lab.EMBY, lab.JF, lab.SEERR, sep='\n')" | xargs -n1 docker pull -q
+          set -a; . "$GITHUB_ENV"; set +a
+          python3 -c "import sys; sys.path.insert(0,'probe'); import lab; print(lab.EMBY, lab.JF, lab.SEERR, sep='\n')" > /tmp/images
+          grep -hoE 'lscr\.io/linuxserver/radarr@sha256:[0-9a-f]{64}' probe/follows.py | sort -u >> /tmp/images
+          echo docker.io/library/caddy:2-alpine >> /tmp/images
+          printf '%s\n' "$SONARR_IMAGE" "$RADARR_ADAPTER" "$SONARR_ADAPTER" "$EGRESS_IMAGE" "$GATE_IMAGE" >> /tmp/images
+          while read -r image; do for n in 1 2 3 4 5; do docker pull -q "$image" && break; [ "$n" -lt 5 ] || exit 1; sleep $((n*10)); done; done < /tmp/images
       - run: python3 -u probe/follows.py ${{ matrix.kind }} ${{ matrix.way }}

@@ -67,7 +67,7 @@ film('music/Somebody','Song.mkv'); sh('chmod','-R','a+rwX',str(DATA))
 m=media(KIND)
 for name,kind,path in(('Films','movies','movies'),('Series','tvshows','tv'),('Music','music','music')):
     r=call(m['base'],'POST',f'/Library/VirtualFolders?name={name}&collectionType={kind}&paths=%2Fdata%2F{path}&refreshLibrary=true',{'LibraryOptions':{}},Authorization=m['auth']); print('library',name,r[0],str(r[1])[:120])
-def items(): return [(i['Name'],i['Type'],i.get('ProviderIds')) for i in (call(m['base'],'GET','/Items?Recursive=true&IncludeItemTypes=Movie,Series,Episode&Fields=ProviderIds&api_key='+m['key'])[1] or {}).get('Items',[])] if isinstance(call(m['base'],'GET','/Items?Recursive=true&api_key='+m['key'])[1],dict) else []
+def items(): return [(i['Name'],i['Type'],i.get('ProviderIds')) for i in (call(m['base'],'GET','/Items?Recursive=true&IncludeItemTypes=Movie,Series,Episode&Fields=ProviderIds',Authorization=m['auth'])[1] or {}).get('Items',[])] if isinstance(call(m['base'],'GET','/Items?Recursive=true',Authorization=m['auth'])[1],dict) else []
 for _ in range(90):
     if len(items())>=3 and all(x[2] for x in items()): break
     time.sleep(2)
@@ -141,9 +141,9 @@ sh('sudo','chmod','-R','a+rwX',str(DATA)); print('rescans',R('POST','/command',{
 call(m['base'],'POST','/Library/Refresh',Authorization=m['auth']); t0=time.time(); print('the media server after',until(240,lambda:any('Chernobyl' in x[0] for x in items()) and any('Reloaded' in x[0] for x in items())),items())
 print('the film after',until(780,lambda:status('movie',604)==5,5)); print('the series after',until(780,lambda:status('tv',87108)==5,5)); time.sleep(8)
 def shown():
-    q='&api_key='+m['key']; sid=next((i['Id'] for i in call(m['base'],'GET','/Items?Recursive=true&IncludeItemTypes=Series'+q)[1].get('Items',[]) if i['Name']=='Chernobyl'),None)
-    ss=call(m['base'],'GET',f'/Shows/{sid}/Seasons?x=1'+q)[1].get('Items',[]); print('SEASONS',[(x['Id'],x['Name'],x.get('IndexNumber')) for x in ss])
-    for x in ss: e=call(m['base'],'GET',f'/Shows/{sid}/Episodes?seasonId={x["Id"]}'+q); print('EPISODES of',x['Name'],[(y['Name'],y.get('IndexNumber'),y.get('ParentIndexNumber'),y.get('LocationType')) for y in e[1].get('Items',[])] if isinstance(e[1],dict) else e)
+    sid=next((i['Id'] for i in call(m['base'],'GET','/Items?Recursive=true&IncludeItemTypes=Series',Authorization=m['auth'])[1].get('Items',[]) if i['Name']=='Chernobyl'),None)
+    ss=call(m['base'],'GET',f'/Shows/{sid}/Seasons',Authorization=m['auth'])[1].get('Items',[]); print('SEASONS',[(x['Id'],x['Name'],x.get('IndexNumber')) for x in ss])
+    for x in ss: e=call(m['base'],'GET',f'/Shows/{sid}/Episodes?seasonId={x["Id"]}',Authorization=m['auth']); print('EPISODES of',x['Name'],[(y['Name'],y.get('IndexNumber'),y.get('ParentIndexNumber'),y.get('LocationType')) for y in e[1].get('Items',[])] if isinstance(e[1],dict) else e)
     print('SEERR HOLDS',str({k:v for k,v in ((S(b,'GET','/tv/87108')[1] or {}).get('mediaInfo') or {}).items() if k in('status','seasons','jellyfinMediaId')})[:900])
 shown()
 held('on its own schedule Seerr finds the film',status('movie',604)==5,AT[status('movie',604)]); held('and the series',status('tv',87108)==5,AT[status('tv',87108)])
