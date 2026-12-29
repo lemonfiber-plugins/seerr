@@ -35,7 +35,7 @@ def every(b):
     users = {u['id']: {k: v for k, v in u.items() if k not in ('updatedAt',)} for u in S(b, 'GET', '/user?take=50')[1]['results']}
     return dict(main=main, jellyfin=S(b, 'GET', '/settings/jellyfin')[1], public=S(b, 'GET', '/settings/public')[1], users=users,
                 own={i: S(b, 'GET', f'/user/{i}/settings/main')[1] for i in users})
-def requested(b): return {r['id']: (r['media']['tmdbId'], r['requestedBy']['id'], r['status'], r['type']) for r in S(b, 'GET', '/request?take=100')[1]['results']}
+def requested(b): return {r['id']: (r['media']['tmdbId'], r['requestedBy']['id'], r['status'], r['type']) for r in S(b, 'GET', '/request?take=1000')[1]['results']}
 def me(b, o): return call(b, 'GET', '/auth/me', opener=o)
 def differs(before, after):
     one, two = json.loads(before), json.loads(after); a, z = copy.deepcopy(one), copy.deepcopy(two)
@@ -60,11 +60,14 @@ def round_of(kind):
     held('and nothing changed', SETTINGS.read_bytes() == was and me(b, o)[0] == 200)
     by_hand = json.loads(was); by_hand['sessionSecret'] = ''; SETTINGS.write_text(json.dumps(by_hand, indent=1)); S(b, 'POST', '/settings/main', {'hideAvailable': False})
     print('   changed by hand while it runs, then a setting saved: the secret is', 'back' if json.loads(SETTINGS.read_text()).get('sessionSecret') else 'still empty')
-    state, wanted, answered = every(b), [604, 605, 606, 607, 608, 609, 610, 11, 12, 13], []
+    state, answered = every(b), []
     def asking():
-        for film in wanted:
-            s, t = call(b, 'POST', '/request', {'mediaType': 'movie', 'mediaId': film}, opener=o, timeout=30); answered.append((film, s))
-    t = threading.Thread(target=asking); t.start(); time.sleep(.6); stop(); t.join(); took_in = [f for f, s in answered if s == 201]; print('   asked while it was stopped', answered)
+        for film in [f for f in range(100, 2000) if f not in (603, 680)]:
+            began = time.time(); s, t = call(b, 'POST', '/request', {'mediaType': 'movie', 'mediaId': film}, opener=o, timeout=30); answered.append((film, s, began, time.time()))
+            if s == 0: return
+    t = threading.Thread(target=asking); t.start(); time.sleep(1.5); told = time.time(); stop(); gone_at = time.time(); t.join(); took_in = [f for f, s, *_ in answered if s == 201]
+    under_way = [f for f, s, x, y in answered if s == 201 and y > told]; print(f'   {len(took_in)} taken in; after the stop was told: {[(f, s) for f, s, x, y in answered if y > told]}; gone after {gone_at - told:.1f} s')
+    held('requests went on until Seerr was gone', answered[-1][1] == 0 and len(took_in) > 3, answered[-3:])
     was, seen = SETTINGS.read_bytes(), modes('stopped'); (SHARED/'.settings.json.writing').write_text('left by a write cut off')
     r = ask('end_sessions'); held('stopped, every session is ended', r[0] in (200, 204), r); now = SETTINGS.read_bytes()
     secret = json.loads(was)['sessionSecret']; held('the secret alone is emptied, every other byte as it was', now == was.replace(json.dumps(secret).encode(), b'""', 1) and now != was, differs(was, now)[0])
@@ -73,13 +76,13 @@ def round_of(kind):
     held('Seerr stays stopped', sh('docker', 'inspect', '-f', '{{.State.Running}}', 'msvc-seerr') == 'false')
     began = time.time(); start(b); print(f'   Seerr answers again after {time.time() - began:.0f} s'); modes('started again')
     left, _, made = differs(was, SETTINGS.read_bytes()); held('it made itself another secret, and nothing else changed in its settings', made and made != secret and not left, left)
-    held('OLD SESSIONS: both are refused', [me(b, o)[0], me(b, owner)[0]] == [403, 403], (me(b, o), me(b, owner))); held('and ask for nothing', asks(b, o, 14)[0] == 403)
-    n = member(b, 'ana', pw); held('ana signs in again, on the same account', str(me(b, n)[1].get('id')) == ana, me(b, n)); held('and her request arrives', asks(b, n, 15)[0] == 201)
+    held('OLD SESSIONS: both are refused', [me(b, o)[0], me(b, owner)[0]] == [403, 403], (me(b, o), me(b, owner))); held('and ask for nothing', asks(b, o, 5001)[0] == 403)
+    n = member(b, 'ana', pw); held('ana signs in again, on the same account', str(me(b, n)[1].get('id')) == ana, me(b, n)); held('and her request arrives', asks(b, n, 680)[0] == 201)
     held('OLD SESSIONS: still refused after that', me(b, o)[0] == 403 and me(b, owner)[0] == 403)
     after = every(b); changed = [k for k in state if k not in ('users',) and state[k] != after[k]]
     people = lambda s: {i: {k: v for k, v in u.items() if k != 'requestCount'} for i, u in s['users'].items()}
     held('users, settings and the key are as they were', not changed and people(state) == people(after), (changed, [i for i in after['users'] if people(state).get(i) != people(after).get(i)]))
-    kept = {f for f, *_ in requested(b).values()}; held('every request Seerr took in is there, those under way too', {603, 15, *took_in} <= kept, (took_in, kept)); held('and none was asked twice', len(requested(b)) == len(kept))
+    kept = {f for f, *_ in requested(b).values()}; held('every request Seerr took in is there, those under way too', {603, 680, *took_in} <= kept, (took_in, kept)); held('and none was asked twice', len(requested(b)) == len(kept))
     held('the adapter goes on', ask('may_ask', id=ana)[1]['taken'] == 32); a.terminate(); a.wait()
     said = open('/tmp/adapter.log').read(); held('the adapter said no secret', secret not in said and KEY not in said)
 for kind in ('emby', 'jellyfin'): round_of(kind)
