@@ -19,4 +19,4 @@ jobs:
       - run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null
       - run: |
           docker pull -q ${{ matrix.image }}
-          python3 -u probe/one-series.py ${{ matrix.image }}
+          python3 -u probe/refresh.py ${{ matrix.image }}
