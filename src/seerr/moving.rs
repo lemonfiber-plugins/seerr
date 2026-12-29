@@ -161,7 +161,7 @@ async fn signed_in_again(
     let _moving = seerr.moving.lock().await;
     let within = seerr.within();
     let (_, settings) = asking::own_settings(&within, OWNER).await?;
-    let main = main(&within).await?;
+    let main = main_settings(&within).await?;
     let before = Before {
         link: linking::held(&within).await?,
         number: members.map_or(main.media_server_type, |_| server.number()),
@@ -194,11 +194,9 @@ async fn signed_in_again(
     Ok(())
 }
 
-/// What a move cut off left undone, put right: nothing where none was.
+/// What a move cut off left undone, put right: nothing where none was, or once the one
+/// under way is done.
 pub(super) async fn mended(seerr: &Seerr) -> Result<(), Failure> {
-    if !seerr.kept.join(NOTED).exists() {
-        return Ok(());
-    }
     let _moving = seerr.moving.lock().await;
     let before = before(&seerr.kept)
         .await
@@ -228,7 +226,7 @@ async fn reached_again(seerr: &Seerr, before: &Before) -> Result<(), Failure> {
         Ok(_) => Ok(()),
         Err(failure) => Err(failure),
     };
-    let taken = match main(seerr).await {
+    let taken = match main_settings(seerr).await {
         Ok(main) if main.media_server_type == NO_MEDIA_SERVER => {
             numbered(seerr, before.number).await
         }
@@ -238,7 +236,7 @@ async fn reached_again(seerr: &Seerr, before: &Before) -> Result<(), Failure> {
     reached.and(taken)
 }
 
-async fn main(seerr: &Seerr) -> Result<Main, Failure> {
+async fn main_settings(seerr: &Seerr) -> Result<Main, Failure> {
     let response = seerr.send(Method::Get, MAIN_SETTINGS, None).await?;
     seerr
         .endpoint
