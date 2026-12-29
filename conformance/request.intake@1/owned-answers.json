@@ -1,0 +1,10 @@
+{
+  "recorded_from": "ghcr.io/seerr-team/seerr@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2",
+  "note": "A Seerr that holds an owner, though its setup was never finished.",
+  "request": {"method": "POST", "path": "/lemonfiber/request.intake/v1/owned", "accept": "application/json"},
+  "response": {
+    "status": 200,
+    "headers": {"content-type": "application/json"},
+    "json": true
+  }
+}
