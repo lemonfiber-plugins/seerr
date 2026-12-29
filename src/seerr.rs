@@ -370,12 +370,14 @@ impl Seerr {
             .decode(&response, "the public settings could not be read")
     }
 
-    async fn holds(&self, server: &Reached<'_>) -> Result<bool, Failure> {
+    async fn held_server(&self) -> Result<HeldServer, Failure> {
         let response = self.send(Method::Get, HELD_SERVER, None).await?;
-        let held: HeldServer = self
-            .endpoint
-            .decode(&response, "the media server Seerr holds could not be read")?;
-        Ok(held.is(server))
+        self.endpoint
+            .decode(&response, "the media server Seerr holds could not be read")
+    }
+
+    async fn holds(&self, server: &Reached<'_>) -> Result<bool, Failure> {
+        Ok(self.held_server().await?.is(server))
     }
 
     fn reached<'a>(&self, server_url: &'a str) -> Result<Reached<'a>, Failure> {

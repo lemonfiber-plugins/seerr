@@ -6,6 +6,7 @@
 //! the owner signs in until the address is back. What it held before is noted first, in the
 //! adapter's own directory, and a move cut off anywhere is put right from that note.
 
+use std::future::Future;
 use std::path::Path;
 
 use lemonfiber_adapter_kit::shared::{Shared, SharedName};
@@ -35,6 +36,9 @@ const SIGNED_IN_THROUGH_PLEX: &str = "Seerr is set up on Plex, and its owner can
 
 const AT_ANOTHER: &str = "Seerr reaches another media server than the one named, so its owner was \
      not signed in there";
+
+const NOWHERE: &str = "Seerr reaches no media server, so its owner was not signed in; it signs \
+     nobody in through one until lemonfiber has pointed it at one again";
 
 const DAMAGED: &str = "nobody can sign in to Seerr through the media server: what it held before \
      its owner was moved is in moving.json, in the Seerr adapter's own directory, and that file \
@@ -96,20 +100,32 @@ pub(super) async fn owner(
     let Some(id) = owner.jellyfin_user_id else {
         return Ok(());
     };
-    if !seerr.holds(&seerr.reached(&source.at)?).await? {
-        return Err(seerr.endpoint.refused(AT_ANOTHER));
-    }
-    let there = match accounts::there(seerr).await {
+    there(seerr, source).await?;
+    let accounts = match accounts::there(seerr).await {
         Err(_) if held == Some(server.number()) => return Ok(()),
         there => there?,
     };
-    if !accounts::holds(&there, &id) {
+    if !accounts::holds(&accounts, &id) {
         return signed_in_again(seerr, server, account, None).await;
     }
     if held == Some(server.number()) {
         Ok(())
     } else if owner.user_type == Some(server.of_an_account()) {
         numbered(seerr, server.number()).await
+    } else {
+        Err(seerr.endpoint.refused(AT_ANOTHER))
+    }
+}
+
+/// Seerr reaching the media server at the address `source` names, refused where it reaches
+/// another one or none.
+async fn there(seerr: &Seerr, source: &IdentitySource) -> Result<(), Failure> {
+    let named = seerr.reached(&source.at)?;
+    let held = seerr.held_server().await?;
+    if held.is(&named) {
+        Ok(())
+    } else if held.ip.is_empty() {
+        Err(seerr.endpoint.refused(NOWHERE))
     } else {
         Err(seerr.endpoint.refused(AT_ANOTHER))
     }
@@ -129,9 +145,7 @@ pub(super) async fn anew(seerr: &Seerr, source: &IdentitySource) -> Result<(), F
     let Signing::Named { server, account } = signing(source)? else {
         return Err(seerr.endpoint.refused(DAMAGED));
     };
-    if !seerr.holds(&seerr.reached(&source.at)?).await? {
-        return Err(seerr.endpoint.refused(AT_ANOTHER));
-    }
+    there(seerr, source).await?;
     signed_in_again(seerr, server, account, Some(source.members_sign_in)).await
 }
 
@@ -148,16 +162,14 @@ async fn signed_in_again(
     let _moving = seerr.moving.lock().await;
     let within = seerr.within();
     let (_, settings) = asking::own_settings(&within, OWNER).await?;
-    let main = main(&within).await?;
+    let main = main_settings(&within).await?;
     let before = Before {
         link: linking::held(&within).await?,
         number: members.map_or(main.media_server_type, |_| server.number()),
         offered: members.unwrap_or(main.media_server_login),
     };
     if members.is_none() {
-        noted(&seerr.kept, &before)
-            .await
-            .map_err(|why| unnoted(seerr, &why))?;
+        kept(seerr, noted(&seerr.kept, &before)).await?;
     }
     let signed_in = match closed(&within).await {
         Ok(()) => signing::again(&within, server, account, settings.email.as_deref()).await,
@@ -170,9 +182,7 @@ async fn signed_in_again(
     let reached = reached_again(&within, &before).await;
     signed_in.and(reached)?;
     if members {
-        untold(&seerr.kept)
-            .await
-            .map_err(|why| unnoted(seerr, &why))?;
+        kept(seerr, untold(&seerr.kept)).await?;
     }
     put_right(&within, &before).await?;
     if members {
@@ -181,11 +191,9 @@ async fn signed_in_again(
     Ok(())
 }
 
-/// What a move cut off left undone, put right: nothing where none was.
+/// What a move cut off left undone, put right: nothing where none was, or once the one
+/// under way is done.
 pub(super) async fn mended(seerr: &Seerr) -> Result<(), Failure> {
-    if !seerr.kept.join(NOTED).exists() {
-        return Ok(());
-    }
     let _moving = seerr.moving.lock().await;
     let before = before(&seerr.kept)
         .await
@@ -201,9 +209,15 @@ pub(super) async fn mended(seerr: &Seerr) -> Result<(), Failure> {
 async fn put_right(seerr: &Seerr, before: &Before) -> Result<(), Failure> {
     reached_again(seerr, before).await?;
     offered(seerr, before.offered).await?;
-    forgotten(&seerr.kept)
-        .await
-        .map_err(|why| unnoted(seerr, &why))
+    kept(seerr, forgotten(&seerr.kept)).await
+}
+
+/// What `noting` does in Seerr's own directory, refused with why where it did not come through.
+async fn kept(
+    seerr: &Seerr,
+    noting: impl Future<Output = Result<(), Unnoted>> + Send,
+) -> Result<(), Failure> {
+    noting.await.map_err(|why| unnoted(seerr, &why))
 }
 
 /// Seerr reaching the media server it held `before` where it reaches none now, and taking the
@@ -215,7 +229,7 @@ async fn reached_again(seerr: &Seerr, before: &Before) -> Result<(), Failure> {
         Ok(_) => Ok(()),
         Err(failure) => Err(failure),
     };
-    let taken = match main(seerr).await {
+    let taken = match main_settings(seerr).await {
         Ok(main) if main.media_server_type == NO_MEDIA_SERVER => {
             numbered(seerr, before.number).await
         }
@@ -225,7 +239,7 @@ async fn reached_again(seerr: &Seerr, before: &Before) -> Result<(), Failure> {
     reached.and(taken)
 }
 
-async fn main(seerr: &Seerr) -> Result<Main, Failure> {
+async fn main_settings(seerr: &Seerr) -> Result<Main, Failure> {
     let response = seerr.send(Method::Get, MAIN_SETTINGS, None).await?;
     seerr
         .endpoint
@@ -275,6 +289,9 @@ async fn untold(directory: &Path) -> Result<(), Unnoted> {
 
 /// What `directory` holds of a move that was not done, where one was not.
 async fn before(directory: &Path) -> Result<Option<Before>, Unnoted> {
+    if !tokio::fs::try_exists(directory.join(NOTED)).await? {
+        return Ok(None);
+    }
     let contents = Shared::at(directory).read(&SharedName::new(NOTED)?).await?;
     Ok(contents
         .map(|contents| serde_json::from_slice(&contents))
@@ -282,8 +299,8 @@ async fn before(directory: &Path) -> Result<Option<Before>, Unnoted> {
 }
 
 /// The note in `directory` taken away.
-async fn forgotten(directory: &Path) -> std::io::Result<()> {
-    tokio::fs::remove_file(directory.join(NOTED)).await
+async fn forgotten(directory: &Path) -> Result<(), Unnoted> {
+    Ok(tokio::fs::remove_file(directory.join(NOTED)).await?)
 }
 
 fn unnoted(seerr: &Seerr, why: &dyn std::fmt::Display) -> Failure {

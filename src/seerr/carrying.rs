@@ -219,28 +219,27 @@ async fn waiting(seerr: &Seerr, id: i64) -> Result<Vec<Value>, Failure> {
 /// `request` asked by the account `to` instead, all else about it as it stands.
 async fn taken_over(seerr: &Seerr, request: &Value, to: i64) -> Result<(), Failure> {
     let field = |name: &str| request.get(name).cloned().unwrap_or_default();
-    let mut body = serde_json::json!({ "mediaType": field("type"), "userId": to });
-    if let Some(fields) = body.as_object_mut() {
-        for name in WRITTEN_ANEW {
-            let held = field(name);
-            if !held.is_null() {
-                fields.insert(name.to_owned(), held);
-            }
-        }
-        let seasons: Vec<Value> = request
-            .get("seasons")
-            .and_then(Value::as_array)
+    let seasons: Vec<Value> = request
+        .get("seasons")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|season| season.get("seasonNumber").cloned())
+        .collect();
+    let written_anew = WRITTEN_ANEW
+        .map(|name| (name, field(name)))
+        .into_iter()
+        .filter(|(_, held)| !held.is_null());
+    let body: serde_json::Map<String, Value> =
+        [("mediaType", field("type")), ("userId", Value::from(to))]
             .into_iter()
-            .flatten()
-            .filter_map(|season| season.get("seasonNumber").cloned())
+            .chain(written_anew)
+            .chain((!seasons.is_empty()).then_some(("seasons", Value::Array(seasons))))
+            .map(|(name, held)| (name.to_owned(), held))
             .collect();
-        if !seasons.is_empty() {
-            fields.insert("seasons".to_owned(), Value::Array(seasons));
-        }
-    }
     let path = format!("/request/{}", field("id"));
     let written = seerr
-        .send(Method::Put, &path, Some(body.to_string()))
+        .send(Method::Put, &path, Some(Value::Object(body).to_string()))
         .await?;
     seerr.endpoint.expect_success(&written)
 }
