@@ -14,8 +14,10 @@ def up(name,image,port,*env):
     lab.sh('docker','network','connect','--alias','request-gate',INSIDE,'msvc-request-gate')
     hosts='api.themoviedb.org'; lab.sh('docker','rm','-fv','msvc-seerr-egress',ok=False)
     lab.sh('docker','run','-d','--name','msvc-seerr-egress','--network',lab.NET,'-e',f'EGRESS_HOSTS={hosts}','-e',f'EGRESS_HOST_ADDRESSES={way}',os.environ['EGRESS_IMAGE']); lab.sh('docker','network','connect','--alias','seerr-egress',INSIDE,'msvc-seerr-egress')
-    lab.sh('docker','run','-d','--name',name,'--network',INSIDE,'--network-alias','seerr',*[x for e in env for x in('-e',e)],'-v','/seerr:/app/config','--add-host',f'host.docker.internal:{way}',image)
-    return 'http://'+lab.sh('docker','inspect','-f','{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}',name)+f':{port}'
+    lab.sh('docker','run','-d','--name',name,'--network',INSIDE,'--network-alias','seerr',*[x for e in env for x in('-e',e)],'-v','/seerr:/app/config',image)
+    d=pathlib.Path('/tmp/boxes/msvc-lab-way'); d.mkdir(parents=True,exist_ok=True); (d/'Caddyfile').write_text(f'{{\n auto_https off\n admin off\n}}\n:5055 {{\n reverse_proxy seerr:5055\n}}\n:18099 {{\n reverse_proxy host.docker.internal:18099\n}}\n')
+    lab.sh('docker','rm','-fv','msvc-lab-way',ok=False); lab.sh('docker','run','-d','--name','msvc-lab-way','--network',lab.NET,'--add-host','host.docker.internal:host-gateway','-p','127.0.0.1::5055','-v',f'{d}:/config','docker.io/library/caddy:2-alpine','caddy','run','--config','/config/Caddyfile'); lab.sh('docker','network','connect','--alias','lab-way',INSIDE,'msvc-lab-way')
+    return lab.at('msvc-lab-way',port)
 lab.up=up
 from lab import *
 AT_='http://127.0.0.1:18080'
@@ -80,9 +82,11 @@ def adapter(base):
 sh('sudo','rm','-rf','/seerr',str(CONF)); sh('sudo','mkdir','-p','/seerr'); sh('sudo','chown','1000:1000','/seerr')
 RKEY='b'*32
 if GATED: gate(); fronted(m)
-b=seerr(); a=adapter(b); set_up(b,m); ask('link_members',members=[m['ana']])
+try: b=seerr()
+except SystemExit: print(sh('docker','ps','-a')); print(sh('docker','logs','--tail','60','msvc-seerr',ok=False)); raise
+a=adapter(b); set_up(b,m); ask('link_members',members=[m['ana']])
 if EGRESSED:
-    print('way out',ask('set_route_out',route=dict(proxy='http://seerr-egress:3128',carried=['api.themoviedb.org'],direct=['request-gate','host.docker.internal']))); sh('docker','restart','msvc-seerr'); wait(b.removesuffix('/api/v1'),'/api/v1/status'); print('held',ask('route_out'))
+    print('way out',ask('set_route_out',route=dict(proxy='http://seerr-egress:3128',carried=['api.themoviedb.org'],direct=['request-gate','lab-way']))); sh('docker','restart','msvc-seerr'); wait(b.removesuffix('/api/v1'),'/api/v1/status'); print('held',ask('route_out'))
 rb=up('msvc-radarr',RADARR,7878,f'RADARR__AUTH__APIKEY={RKEY}','PUID=1000','PGID=1000')
 for _ in range(90):
     if call(rb,'GET','/api/v3/system/status',X_Api_Key=RKEY)[0]==200: break
@@ -90,7 +94,7 @@ for _ in range(90):
 def R(me,p,body=None): return call(rb,me,'/api/v3'+p,body,X_Api_Key=RKEY)
 sh('chmod','-R','a+rwX',str(DATA)); print('root folder',R('POST','/rootfolder',{'path':'/data/movies'})[0]); prof=R('GET','/qualityprofile')[1][0]
 r=ask('add_fulfilment_target',target=dict(name='Radarr',kind='movies',at=dict(host='request-gate',port=5057,base='/movies') if GATED else dict(host='msvc-radarr',port=7878,base=''),key=FTOK if GATED else RKEY,profile=dict(id=prof['id'],name=prof['name']),folder='/data/movies')); print('target',r)
-r=S(b,'POST','/settings/notifications/webhook',{'enabled':True,'types':4094,'embedPoster':False,'options':{'webhookUrl':'http://host.docker.internal:18099/','jsonPayload':'{"what":"{{notification_type}}","about":"{{subject}}","whose":"{{requestedBy_username}}","to":"{{notifyuser_username}}"}'}}); print('hook',r[0],str(r[1])[:120])
+r=S(b,'POST','/settings/notifications/webhook',{'enabled':True,'types':4094,'embedPoster':False,'options':{'webhookUrl':'http://lab-way:18099/' if EGRESSED else 'http://host.docker.internal:18099/','jsonPayload':'{"what":"{{notification_type}}","about":"{{subject}}","whose":"{{requestedBy_username}}","to":"{{notifyuser_username}}"}'}}); print('hook',r[0],str(r[1])[:120])
 def status(kind,i): return ((S(b,'GET',f'/{kind}/{i}')[1] or {}).get('mediaInfo') or {}).get('status')
 def scan(*jobs):
     for j in jobs:
