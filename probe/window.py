@@ -65,5 +65,14 @@ for cut in range(1,len(t)+1):
     held('and a stranger gets in nowhere',not stranger(b,e['op'],f'killed after {cut}'))
     a=adapter(b); time.sleep(3); s=S(b,'GET','/settings/jellyfin')[1]['ip'],S(b,'GET','/settings/main')[1]; held('started again it is put right unasked',s[0]==e['host'] and s[1]['mediaServerType']!=4 and s[1]['mediaServerLogin'] is True and not NOTE.exists(),str((s[0],s[1]['mediaServerType'],s[1].get('mediaServerLogin'),NOTE.exists())))
     r=ask('establish',source=owned(e)); u=S(b,'GET','/user/1')[1]; held('and the owner is moved',r[0] in(200,204) and u['jellyfinUserId']==e['op'],str(r)); a.terminate(); a.wait()
+print('=== KILLED, and the note damaged as well')
+for cut in (1,2):
+    j,e,b,a,owner=ready(True); a.terminate(); a.wait(); through(b,e,e['op'],cut,False); Between.killed.wait(); NOTE.write_text('{"link":'); a=adapter(b); time.sleep(3)
+    held(f'damaged after write {cut}: a stranger gets in nowhere',not stranger(b,e['op'],f'damaged after {cut}')); held('and it is left where it was',NOTE.exists())
+    r=ask('establish',source=owned(e)); print('  moved again:',r)
+    if S(b,'GET','/settings/jellyfin')[1]['ip']=='':
+        held('reaching nothing, it is not opened',r[0]>=400); link(e); held('pointed, still nobody gets in',not stranger(b,e['op'],'pointed again')); r=ask('establish',source=owned(e))
+    m=S(b,'GET','/settings/main')[1]; u=S(b,'GET','/user/1')[1]; held('the seed\'s own way puts it right',r[0] in(200,204) and u['jellyfinUserId']==e['op'] and m['mediaServerType']==3 and m['mediaServerLogin'] is True and not NOTE.exists(),str((r,m['mediaServerType'],m['mediaServerLogin'],NOTE.exists())))
+    held('and nobody else is let in after',not stranger(b,e['op'],'after')); o=member(b,'ana',e['pw']); held('ana signs in again',call(b,'GET','/auth/me',opener=o)[0]==200); a.terminate(); a.wait()
 print('=== A FRESH SEERR, before its owner signs in'); sh('docker','rm','-fv','msvc-seerr',ok=False); b=seerr(); print('  a stranger on a fresh one:',stranger(b,MINE,'fresh')); print('  who owns it now:',S(b,'GET','/user/1'))
 print('BROKEN:',BAD); sys.exit(1 if BAD else 0)

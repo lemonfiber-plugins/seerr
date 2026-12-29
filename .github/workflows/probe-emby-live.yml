@@ -11,7 +11,7 @@ jobs:
   live:
     name: the adapter over a real Seerr, Emby and Jellyfin
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,3 +24,7 @@ jobs:
       - run: python3 -u probe/live.py
       - if: ${{ !cancelled() && steps.built.outcome == 'success' }}
         run: python3 -u probe/window.py
+      - if: ${{ !cancelled() && steps.built.outcome == 'success' }}
+        run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null; python3 -u probe/arrived.py jellyfin
+      - if: ${{ !cancelled() && steps.built.outcome == 'success' }}
+        run: sudo find /tmp/arrived -mindepth 1 -delete; python3 -u probe/arrived.py emby

@@ -216,6 +216,12 @@ fn noted(kept: &Scratch) -> bool {
     kept.path().join("moving.json").exists()
 }
 
+/// Whether the core has yet to be told that Seerr's page signs members in again.
+fn untold(kept: &Scratch) -> bool {
+    std::fs::read_to_string(kept.path().join("switched-on.json"))
+        .is_ok_and(|held| held == r#"["sign-in-page"]"#)
+}
+
 /// Every write a whole move makes.
 const WRITES: usize = 4;
 
@@ -263,6 +269,7 @@ async fn a_move_cut_off_anywhere_opens_seerr_to_nobody_and_the_next_call_puts_it
             let moved = started.establish(&emby()).await;
             assert!(moved.is_ok(), "after {writes}: {moved:?}");
             assert_eq!(http.now(), Held::moved(offered), "after {writes}");
+            assert!(!untold(&kept), "after {writes}");
             assert_eq!(http.opened.load(Ordering::Relaxed), 0, "after {writes}");
         }
     }
@@ -349,4 +356,97 @@ async fn nobody_is_signed_in_and_nothing_is_said_settled_at_another_address_than
         assert_eq!(http.now(), held);
         assert_eq!(http.made.load(Ordering::Relaxed), 0);
     }
+}
+
+#[tokio::test]
+async fn a_damaged_note_keeps_seerr_shut_until_its_owner_is_moved_again_and_says_how() {
+    for note in ["", "{", r#"{"number":2}"#] {
+        for members_sign_in in [true, false] {
+            let kept = scratch();
+            assert!(std::fs::write(kept.path().join("moving.json"), note).is_ok());
+            let shut = Held {
+                number: 4,
+                ..Held::pointed(false)
+            };
+            let http = Keeping::of(shut.clone(), NEVER);
+            let seerr = adapter(&http, kept.path());
+
+            let told = seerr.mended().await;
+            assert!(
+                matches!(&told, Err(Failure::Refused { detail, .. })
+                    if detail.contains("nobody can sign in to Seerr")
+                        && detail.contains("moving.json")
+                        && detail.contains("`lemonfiber seed`")),
+                "{told:?}"
+            );
+            assert_eq!(http.now(), shut);
+
+            let source = IdentitySource {
+                members_sign_in,
+                ..emby()
+            };
+            let moved = seerr.establish(&source).await;
+            assert!(moved.is_ok(), "{note}: {moved:?}");
+            assert_eq!(http.now(), Held::moved(members_sign_in));
+            assert_eq!(http.opened.load(Ordering::Relaxed), 0);
+            assert!(!noted(&kept));
+            assert_eq!(untold(&kept), members_sign_in);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_damaged_note_stays_until_everything_is_right_and_seerr_opens_to_nobody_meanwhile() {
+    for writes in 1..=WRITES {
+        let kept = scratch();
+        let note = kept.path().join("moving.json");
+        assert!(std::fs::write(&note, "{").is_ok());
+        let cut = Keeping::of(Held::pointed(false), writes);
+
+        let moved = adapter(&cut, kept.path()).establish(&emby()).await;
+
+        assert!(moved.is_err(), "after {writes}: {moved:?}");
+        assert_eq!(cut.opened.load(Ordering::Relaxed), 0, "after {writes}");
+        assert!(!cut.now().takes_a_stranger(), "after {writes}");
+        assert_eq!(std::fs::read_to_string(&note).ok().as_deref(), Some("{"));
+    }
+}
+
+#[tokio::test]
+async fn over_a_damaged_note_a_refused_sign_in_leaves_seerr_shut_and_the_note_there() {
+    let kept = scratch();
+    assert!(std::fs::write(kept.path().join("moving.json"), "{").is_ok());
+    let http = Keeping::refusing(Held::pointed(false), NEVER, Some("/auth/jellyfin"));
+
+    let moved = adapter(&http, kept.path()).establish(&emby()).await;
+
+    assert!(moved.is_err(), "{moved:?}");
+    let now = http.now();
+    assert_eq!(
+        (now.host.as_str(), now.offered, now.owner.as_str()),
+        ("request-gate", false, FORMER)
+    );
+    assert_ne!(now.number, 4);
+    assert_eq!(http.opened.load(Ordering::Relaxed), 0);
+    assert!(noted(&kept));
+    assert!(!untold(&kept));
+}
+
+#[tokio::test]
+async fn over_a_damaged_note_a_seerr_reaching_nothing_is_not_opened_and_stays_as_it_is() {
+    let kept = scratch();
+    assert!(std::fs::write(kept.path().join("moving.json"), "{").is_ok());
+    let nowhere = Held {
+        host: String::new(),
+        number: 3,
+        ..Held::pointed(false)
+    };
+    let http = Keeping::of(nowhere.clone(), NEVER);
+
+    let moved = adapter(&http, kept.path()).establish(&emby()).await;
+
+    assert!(matches!(moved, Err(Failure::Refused { .. })), "{moved:?}");
+    assert_eq!(http.now(), nowhere);
+    assert_eq!(http.opened.load(Ordering::Relaxed), 0);
+    assert!(noted(&kept));
 }
