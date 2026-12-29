@@ -6,13 +6,40 @@ DATA=pathlib.Path('/tmp/arrived'); RADARR='lscr.io/linuxserver/radarr@sha256:70a
 plain=lab.up
 def up(name,image,port,*env):
     more=['-v',f'{DATA}:/data'] if name!='msvc-seerr' else ['-v','/seerr:/app/config','--add-host','raw.githubusercontent.com:127.0.0.1','--add-host','host.docker.internal:host-gateway']
-    lab.sh('docker','rm','-fv',name,ok=False); lab.sh('docker','run','-d','--name',name,'--network',lab.NET,'--memory','1500m',*[x for e in env for x in('-e',e)],*more,'-p',f'127.0.0.1::{port}',image); return lab.at(name,port)
+    lab.sh('docker','rm','-fv',name,ok=False); lab.sh('docker','run','-d','--name',name,'--network',lab.NET,'--network-alias',name.removeprefix('msvc-'),'--memory','1500m',*[x for e in env for x in('-e',e)],*more,'-p',f'127.0.0.1::{port}',image); return lab.at(name,port)
 lab.up=up
 from lab import *
 AT_='http://127.0.0.1:18080'
 src=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'live.py')).read().split("print('=== ROUTE 1")[0]; exec(src)
+import hashlib
+MTOK='c'*48; FTOK='d'*48; TTOK='e'*48; GK='gate-contract-key'; hexed=lambda t: hashlib.sha256(t.encode()).hexdigest(); FRONTS={}
+def boxed(name,image,files,*more,port=8080,args=()):
+    d=pathlib.Path('/tmp/boxes')/name; d.mkdir(parents=True,exist_ok=True)
+    for f,t in files.items(): (d/f).write_text(t)
+    sh('sudo','chmod','-R','a+rwX',str(d)); sh('docker','rm','-fv',name,ok=False)
+    sh('docker','run','-d','--name',name,'--network',NET,'--network-alias',name.removeprefix('msvc-'),'-v',f'{d}:/config','-p',f'127.0.0.1::{port}',*more,image,*args); return at(name,port)
+def gate():
+    global GB
+    for p,i in(('radarr',os.environ['RADARR_ADAPTER']),('sonarr',os.environ['SONARR_ADAPTER'])): boxed(f'msvc-{p}-adapter',i,{'lemonfiber.key':AK,'upstream.json':json.dumps({'api_key':RKEY})})
+    GB=boxed('msvc-request-gate',os.environ['GATE_IMAGE'],{'lemonfiber.key':GK},port=5058)
+def fronted(m):
+    k=m['kind']; d=pathlib.Path('/tmp/boxes')/f'msvc-tls-{k}'; d.mkdir(parents=True,exist_ok=True)
+    sh('openssl','req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes','-days','30','-subj',f'/CN=tls-{k}','-addext',f'subjectAltName=DNS:tls-{k}','-keyout',str(d/'key.pem'),'-out',str(d/'cert.pem'))
+    boxed(f'msvc-tls-{k}','docker.io/library/caddy:2-alpine',{'Caddyfile':'{\n auto_https off\n admin off\n}\nhttps://:8920 {\n tls /config/cert.pem /config/key.pem\n reverse_proxy '+m['host']+':8096\n}\n'},port=8920,args=('caddy','run','--config','/config/Caddyfile'))
+    pin=hashlib.sha256(subprocess.run(['openssl','x509','-in',str(d/'cert.pem'),'-outform','DER'],capture_output=True).stdout).hexdigest()
+    target={'media-server':{'pins':[pin]}} if k=='jellyfin' else {'emby':{'pins':[pin]}}
+    major=int(call(m['base'],'GET','/System/Info/Public')[1]['Version'].split('.')[0])
+    routes=[dict(target=target,path=k,address=f'https://tls-{k}:8920',majors=[major],credential=m['key'],tokens=[hexed(MTOK)])]+[dict(target={'curator':{'media_type':t}},path=t,address=f'http://{p}-adapter:8080',majors=[],credential=AK,tokens=[hexed(x)]) for t,p,x in(('movies','radarr',FTOK),('tv','sonarr',TTOK))]
+    time.sleep(3); print('gate admits',call(GB,'POST','/lemonfiber/request.gate/v1/admit',{'routes':routes},Authorization=f'Bearer {GK}')); m['tok']=MTOK
+def to(m): return dict(host='request-gate',port=5057,base='/'+m['kind']) if GATED else dict(host=m['host'],port=8096,base='')
+def source(m,**cred): t=to(m); return dict(at=f'http://{t["host"]}:{t["port"]}{t["base"]}',protocol=m['kind'],credential=cred,members_sign_in=True)
+def link(m): return ask('link_media_server',at=to(m),key=m.get('tok',m['key']))
+def set_up(b,m):
+    r=ask('establish',source=owned(m)); held(f'the owner signs in through {m["kind"]}',r[0] in(200,204),str(r))
+    r=ask('configure_identity',source=source(m,**{'api-key':m.get('tok',m['key'])})); held('setup is finished with a key',r[0] in(200,204),str(r))
+    p=S(b,'GET','/settings/public')[1]; held('Seerr is set up on it',p['initialized'] and p['mediaServerType']=={'jellyfin':2,'emby':3}[m['kind']],str(p.get('mediaServerType')))
 def ask(op,**body): return call(AT_,'POST',f'/lemonfiber/request.intake/v1/{op}',body,Authorization=f'Bearer {AK}')
-KIND=sys.argv[1]; TOLD=[]
+KIND=sys.argv[1]; GATED=len(sys.argv)>2; TOLD=[]
 class Hook(http.server.BaseHTTPRequestHandler):
     def log_message(self,*a): pass
     def do_POST(self):
@@ -35,13 +62,15 @@ for _ in range(90):
     time.sleep(2)
 print('the media server holds',items())
 def adapter(base):
-    sh('sudo','mkdir','-p',str(CONF)); sh('sudo','chmod','777',str(CONF)); (CONF/'lemonfiber.key').write_text(AK); (CONF/'upstream.json').write_text(json.dumps({'api_key':KEY})); sh('sudo','chown','-R','1000:1000',str(CONF)); sh('sudo','chmod','755',str(CONF)); sh('sudo','cp','target/release/seerr-adapter','/usr/local/bin/')
+    sh('sudo','mkdir','-p',str(CONF)); sh('sudo','chmod','-R','a+rwX',str(CONF)); (CONF/'lemonfiber.key').write_text(AK); (CONF/'upstream.json').write_text(json.dumps({'api_key':KEY})); sh('sudo','chown','-R','1000:1000',str(CONF)); sh('sudo','chmod','755',str(CONF)); sh('sudo','cp','target/release/seerr-adapter','/usr/local/bin/')
     p=subprocess.Popen(['sudo','-u','#1000','/usr/local/bin/seerr-adapter','--listen','127.0.0.1:18080','--upstream',base.removesuffix('/api/v1'),'--configuration',str(CONF)])
     for _ in range(60):
         if call(AT_,'GET','/lemonfiber/adapter/v1/about',Authorization=f'Bearer {AK}')[0]==200: break
         time.sleep(.5)
     return p
 sh('sudo','rm','-rf','/seerr',str(CONF)); sh('sudo','mkdir','-p','/seerr'); sh('sudo','chown','1000:1000','/seerr')
+RKEY='b'*32
+if GATED: gate(); fronted(m)
 b=seerr(); a=adapter(b); set_up(b,m); ask('link_members',members=[m['ana']])
 rb=up('msvc-radarr',RADARR,7878,f'RADARR__AUTH__APIKEY={RKEY}','PUID=1000','PGID=1000')
 for _ in range(90):
@@ -49,7 +78,7 @@ for _ in range(90):
     time.sleep(1)
 def R(me,p,body=None): return call(rb,me,'/api/v3'+p,body,X_Api_Key=RKEY)
 sh('chmod','-R','a+rwX',str(DATA)); print('root folder',R('POST','/rootfolder',{'path':'/data/movies'})[0]); prof=R('GET','/qualityprofile')[1][0]
-r=ask('add_fulfilment_target',target=dict(name='Radarr',kind='movies',at=dict(host='msvc-radarr',port=7878,base=''),key=RKEY,profile=dict(id=prof['id'],name=prof['name']),folder='/data/movies')); print('target',r)
+r=ask('add_fulfilment_target',target=dict(name='Radarr',kind='movies',at=dict(host='request-gate',port=5057,base='/movies') if GATED else dict(host='msvc-radarr',port=7878,base=''),key=FTOK if GATED else RKEY,profile=dict(id=prof['id'],name=prof['name']),folder='/data/movies')); print('target',r)
 r=S(b,'POST','/settings/notifications/webhook',{'enabled':True,'types':4094,'embedPoster':False,'options':{'webhookUrl':'http://host.docker.internal:18099/','jsonPayload':'{"what":"{{notification_type}}","about":"{{subject}}","whose":"{{requestedBy_username}}","to":"{{notifyuser_username}}"}'}}); print('hook',r[0],str(r[1])[:120])
 def status(kind,i): return ((S(b,'GET',f'/{kind}/{i}')[1] or {}).get('mediaInfo') or {}).get('status')
 def scan(*jobs):
@@ -58,7 +87,7 @@ def scan(*jobs):
         for _ in range(60):
             if not next(x for x in S(b,'GET','/settings/jobs')[1] if x['id']==j).get('running'): break
             time.sleep(2)
-def lately(n=14): print('\n'.join('   '+l for l in re.sub(r'\x1b\[[0-9;]*m','',sh('docker','logs','msvc-seerr')).splitlines() if re.search('Sync|Scan|Anime|interrupted',l))[-1800:])
+def lately(n=40): print('\n'.join('   '+l for l in re.sub(r'\x1b\[[0-9;]*m','',sh('docker','logs','msvc-seerr')).splitlines() if re.search('Sync|Scan|Anime|interrupted',l))[-1800:])
 def libs(): return [(l['name'],l['type'],l['enabled']) for l in S(b,'GET','/settings/jellyfin/library')[1]]
 AT={None:'unknown',1:'unknown',2:'pending',3:'processing',4:'partly there',5:'THERE',6:'blocked',7:'deleted'}
 
@@ -68,7 +97,7 @@ for _ in range(90):
     time.sleep(1)
 def T(me,p,body=None): return call(sb,me,'/api/v3'+p,body,X_Api_Key=RKEY)
 print('root folder',T('POST','/rootfolder',{'path':'/data/tv'})[0]); sp=T('GET','/qualityprofile')[1][0]
-print('target',ask('add_fulfilment_target',target=dict(name='Sonarr',kind='tv',at=dict(host='msvc-sonarr',port=8989,base=''),key=RKEY,profile=dict(id=sp['id'],name=sp['name']),folder='/data/tv')))
+print('target',ask('add_fulfilment_target',target=dict(name='Sonarr',kind='tv',at=dict(host='request-gate',port=5057,base='/tv') if GATED else dict(host='msvc-sonarr',port=8989,base=''),key=TTOK if GATED else RKEY,profile=dict(id=sp['id'],name=sp['name']),folder='/data/tv')))
 SAID={}
 def follow(what,ours=None,heard=()):
     r=ask('follow_arrivals',ours=ask('fulfilment_targets')[1] if ours is None else ours,heard=list(heard)); print(what,r); SAID[what]=r[1] if r[0]==200 else {}; return SAID[what]
@@ -89,13 +118,19 @@ r=call(b,'POST','/request',{'mediaType':'tv','mediaId':87108,'tvdbId':360893,'se
 until(120,lambda:any(x['tmdbId']==604 for x in R('GET','/movie')[1])); until(120,lambda:any(x['tvdbId']==360893 for x in T('GET','/series')[1]))
 movie=next((x for x in R('GET','/movie')[1] if x['tmdbId']==604),None); series=next((x for x in T('GET','/series')[1] if x['tvdbId']==360893),None)
 held('both requests reached their curators',bool(movie and series),f'{bool(movie)} {bool(series)}'); print('Seerr says',AT[status('movie',604)],AT[status('tv',87108)])
-folder=pathlib.Path(movie['path']).name; film(f'movies/{folder}',f'{folder}.mkv')
+folder=pathlib.Path(movie['path']).name; film(f'movies/{folder}',f'{folder}.mkv',('movie.nfo','<movie><title>The Matrix Reloaded</title><tmdbid>604</tmdbid><uniqueid type="tmdb" default="true">604</uniqueid></movie>'))
 show=pathlib.Path(series['path']).name
 for e in range(1,6): film(f'tv/{show}/Season 01',f'Chernobyl - S01E0{e} - WEBDL-1080p.mkv')
 (DATA/f'tv/{show}/tvshow.nfo').write_text('<tvshow><title>Chernobyl</title><tmdbid>87108</tmdbid><uniqueid type="tmdb" default="true">87108</uniqueid><uniqueid type="tvdb">360893</uniqueid></tvshow>')
 sh('sudo','chmod','-R','a+rwX',str(DATA)); print('rescans',R('POST','/command',{'name':'RescanMovie','movieId':movie['id']})[0],T('POST','/command',{'name':'RescanSeries','seriesId':series['id']})[0]); time.sleep(10); print('files:',R('GET',f'/movie/{movie["id"]}')[1].get('hasFile'),T('GET',f'/series/{series["id"]}')[1].get('statistics'))
 call(m['base'],'POST','/Library/Refresh',Authorization=m['auth']); t0=time.time(); print('the media server after',until(240,lambda:any('Chernobyl' in x[0] for x in items()) and any('Reloaded' in x[0] for x in items())),items())
 print('the film after',until(780,lambda:status('movie',604)==5,5)); print('the series after',until(780,lambda:status('tv',87108)==5,5)); time.sleep(8)
+def shown():
+    q='&api_key='+m['key']; sid=next((i['Id'] for i in call(m['base'],'GET','/Items?Recursive=true&IncludeItemTypes=Series'+q)[1].get('Items',[]) if i['Name']=='Chernobyl'),None)
+    ss=call(m['base'],'GET',f'/Shows/{sid}/Seasons?x=1'+q)[1].get('Items',[]); print('SEASONS',[(x['Id'],x['Name'],x.get('IndexNumber')) for x in ss])
+    for x in ss: e=call(m['base'],'GET',f'/Shows/{sid}/Episodes?seasonId={x["Id"]}'+q); print('EPISODES of',x['Name'],[(y['Name'],y.get('IndexNumber'),y.get('ParentIndexNumber'),y.get('LocationType')) for y in e[1].get('Items',[])] if isinstance(e[1],dict) else e)
+    print('SEERR HOLDS',str({k:v for k,v in ((S(b,'GET','/tv/87108')[1] or {}).get('mediaInfo') or {}).items() if k in('status','seasons','jellyfinMediaId')})[:900])
+shown()
 held('on its own schedule Seerr finds the film',status('movie',604)==5,AT[status('movie',604)]); held('and the series',status('tv',87108)==5,AT[status('tv',87108)])
 for title in ('Matrix Reloaded','Chernobyl'): held(f'and who asked is told: {title}',any('AVAILABLE' in x and 'ana' in x and title in x for _,x in TOLD[n:]),str([x for _,x in TOLD[n:]])[:600])
 lately()
@@ -107,7 +142,11 @@ print('=== THE LIST LOST'); a.terminate(); sh('sudo','pkill','-f','seerr-adapter
 f=follow('lost'); held('nothing is switched on and why is said',f.get('on')==[] and [x['name'] for x in f.get('left',[])]==['Films'] and 'lost' in f['left'][0]['why'],str(f)); print(libs())
 print('=== ANOTHER MEDIA SERVER'); other=media('emby' if KIND=='jellyfin' else 'jellyfin')
 for name,kind,path in(('Films','movies','movies'),('Series','tvshows','tv')): print('library',name,call(other['base'],'POST',f'/Library/VirtualFolders?name={name}&collectionType={kind}&paths=%2Fdata%2F{path}&refreshLibrary=true',{'LibraryOptions':{}},Authorization=other['auth'])[0])
-time.sleep(30); print('link',link(other)); print('establish',ask('establish',source=owned(other)))
+time.sleep(30)
+if GATED: fronted(other)
+print('link',link(other)); print('establish',ask('establish',source=owned(other)))
 f=follow('moved'); print(libs()); held('the libraries of the new one are looked in, one switched off at the old one too',all(x[2] for x in libs() if x[0] in('Films','Series')) and len(libs())>=2 and not f.get('left'),f'{f} {libs()}'); lately()
 f=follow('moved again'); held('and that settles',f=={'on':[],'left':[],'besides':[]},str(f))
+
+if GATED: print('refused by the gate',str(call(GB,'POST','/lemonfiber/request.gate/v1/record',{'after':0},Authorization=f'Bearer {GK}'))[:2500])
 print('BROKEN:',BAD); sh('sudo','pkill','-f','seerr-adapter',ok=False); sys.exit(1 if BAD else 0)

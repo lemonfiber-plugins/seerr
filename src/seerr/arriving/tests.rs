@@ -76,7 +76,7 @@ impl Held {
     fn switched_off(&self, id: &str) {
         for one in &mut self.now().listed {
             if one["id"] == id {
-                one["enabled"] = json!(false);
+                enable(one, false);
             }
         }
     }
@@ -84,6 +84,13 @@ impl Held {
     /// How many looks through whole libraries were started.
     fn scans(&self) -> usize {
         self.now().scans.len()
+    }
+}
+
+/// `library`, as Seerr lists it, looked in or not.
+fn enable(library: &mut Value, on: bool) {
+    if let Some(fields) = library.as_object_mut() {
+        fields.insert("enabled".to_owned(), json!(on));
     }
 }
 
@@ -118,7 +125,9 @@ impl State {
         }
         if path == "/settings/radarr/0" {
             let mut target = body.clone();
-            target["id"] = json!(0);
+            if let Some(fields) = target.as_object_mut() {
+                fields.insert("id".to_owned(), json!(0));
+            }
             self.radarr = vec![target];
             return (200, json!({}));
         }
@@ -136,7 +145,7 @@ impl State {
                 let id = at.trim_start_matches("/library/");
                 for one in &mut self.listed {
                     if one["id"] == id {
-                        one["enabled"] = body["enabled"].clone();
+                        enable(one, body["enabled"] == true);
                     }
                 }
                 (200, json!({}))

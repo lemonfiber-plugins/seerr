@@ -20,6 +20,34 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - if: "!cancelled()"
         run: cargo test --locked --no-fail-fast
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -q -t seerr-adapter:pr .
+      - run: |
+          python3 -c 'import tomllib; print("\n".join(s["image"] + "@" + s["digest"] for s in tomllib.load(open("plugin.toml", "rb"))["service"] if "fronts" not in s))' | xargs -n1 docker pull -q
+      - id: core
+        run: python3 -c 'import tomllib; print("commit=" + tomllib.load(open("targets.toml", "rb"))["commit"])' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: lemonfiber/lemonfiber
+          ref: ${{ steps.core.outputs.commit }}
+          path: .lemonfiber/core
+          persist-credentials: false
+          submodules: recursive
+      - working-directory: .lemonfiber/core
+        run: cargo build --locked --release -p lemonfiber
+      - run: .lemonfiber/core/target/release/lemonfiber plugin record . --adapter seerr-adapter:pr
+      - if: "!cancelled()"
+        run: |
+          git add -A -N conformance recordings proofs.json
+          git diff -- conformance recordings proofs.json
+      - if: "!cancelled()"
+        run: .lemonfiber/core/target/release/lemonfiber plugin record . --check --adapter seerr-adapter:pr
   live:
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -27,6 +55,7 @@ jobs:
       fail-fast: false
       matrix:
         kind: [jellyfin, emby]
+        way: ['', gated]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,5 +64,8 @@ jobs:
       - run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null
       - run: |
           echo "SONARR_IMAGE=lscr.io/linuxserver/sonarr@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc" >> "$GITHUB_ENV"
+          echo "RADARR_ADAPTER=ghcr.io/lemonfiber-plugins/radarr@sha256:afee5a5dbc8d89c61d4c4d5af1fb56c491cb74bd3480c5b46e9ca0acafc399ce" >> "$GITHUB_ENV"
+          echo "SONARR_ADAPTER=ghcr.io/lemonfiber-plugins/sonarr@sha256:8897bcf59767ee6586edf984d3b25687521abe6a93ebb4fe6796ef0a990d2671" >> "$GITHUB_ENV"
+          echo "GATE_IMAGE=ghcr.io/lemonfiber/request-gate@sha256:53baae12432a3d4e765c412f7a865b3d4a72b0dde5b38cc3c53380ffb62987c7" >> "$GITHUB_ENV"
           python3 -c "import sys; sys.path.insert(0,'probe'); import lab; print(lab.EMBY, lab.JF, lab.SEERR, sep='\n')" | xargs -n1 docker pull -q
-      - run: python3 -u probe/follows.py ${{ matrix.kind }}
+      - run: python3 -u probe/follows.py ${{ matrix.kind }} ${{ matrix.way }}
