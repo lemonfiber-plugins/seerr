@@ -19,9 +19,15 @@ lemonfiber mints the key Seerr answers its API to, hands it to Seerr as
 Seerr starts from `config/seerr/settings.json`, which turns its version check
 off, so Seerr never asks GitHub whether a newer release is out: lemonfiber
 moves Seerr's release by its pin.
-The adapter shares Seerr's own configuration directory and writes one thing there:
-while Seerr stands stopped, it empties the secret Seerr signs its sessions with in
+The adapter shares Seerr's own configuration directory and writes two things there.
+While Seerr stands stopped, it empties the secret Seerr signs its sessions with in
 `settings.json`, which signs everybody out. Every other byte of that file stays.
+While `seerr:anime_list` is off, it keeps an `anime-list.xml` there that names
+nothing, so Seerr looks through its libraries without fetching that list, and it
+takes its own away once the setting is on.
+On every seed the adapter has Seerr look in each library of films and series it has
+not seen there before, and scan the curators lemonfiber handed it. A library somebody
+switched off in Seerr stays off.
 
 ## What is here
 
