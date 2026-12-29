@@ -36,6 +36,9 @@ const SIGNED_IN_THROUGH_PLEX: &str = "Seerr is set up on Plex, and its owner can
 const AT_ANOTHER: &str = "Seerr reaches another media server than the one named, so its owner was \
      not signed in there";
 
+const NOWHERE: &str = "Seerr reaches no media server, so its owner was not signed in; it signs \
+     nobody in through one until lemonfiber has pointed it at one again";
+
 const DAMAGED: &str = "nobody can sign in to Seerr through the media server: what it held before \
      its owner was moved is in moving.json, in the Seerr adapter's own directory, and that file \
      cannot be read. Run `lemonfiber seed`: it moves the owner again, and Seerr then signs the \
@@ -96,20 +99,32 @@ pub(super) async fn owner(
     let Some(id) = owner.jellyfin_user_id else {
         return Ok(());
     };
-    if !seerr.holds(&seerr.reached(&source.at)?).await? {
-        return Err(seerr.endpoint.refused(AT_ANOTHER));
-    }
-    let there = match accounts::there(seerr).await {
+    there(seerr, source).await?;
+    let accounts = match accounts::there(seerr).await {
         Err(_) if held == Some(server.number()) => return Ok(()),
         there => there?,
     };
-    if !accounts::holds(&there, &id) {
+    if !accounts::holds(&accounts, &id) {
         return signed_in_again(seerr, server, account, None).await;
     }
     if held == Some(server.number()) {
         Ok(())
     } else if owner.user_type == Some(server.of_an_account()) {
         numbered(seerr, server.number()).await
+    } else {
+        Err(seerr.endpoint.refused(AT_ANOTHER))
+    }
+}
+
+/// Seerr reaching the media server at the address `source` names, refused where it reaches
+/// another one or none.
+async fn there(seerr: &Seerr, source: &IdentitySource) -> Result<(), Failure> {
+    let named = seerr.reached(&source.at)?;
+    let held = seerr.held_server().await?;
+    if held.is(&named) {
+        Ok(())
+    } else if held.ip.is_empty() {
+        Err(seerr.endpoint.refused(NOWHERE))
     } else {
         Err(seerr.endpoint.refused(AT_ANOTHER))
     }
@@ -129,9 +144,7 @@ pub(super) async fn anew(seerr: &Seerr, source: &IdentitySource) -> Result<(), F
     let Signing::Named { server, account } = signing(source)? else {
         return Err(seerr.endpoint.refused(DAMAGED));
     };
-    if !seerr.holds(&seerr.reached(&source.at)?).await? {
-        return Err(seerr.endpoint.refused(AT_ANOTHER));
-    }
+    there(seerr, source).await?;
     signed_in_again(seerr, server, account, Some(source.members_sign_in)).await
 }
 
