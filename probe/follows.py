@@ -86,7 +86,7 @@ try: b=seerr()
 except SystemExit: print(sh('docker','ps','-a')); print(sh('docker','logs','--tail','60','msvc-seerr',ok=False)); raise
 a=adapter(b); set_up(b,m); ask('link_members',members=[m['ana']])
 if EGRESSED:
-    print('way out',ask('set_route_out',route=dict(proxy='http://seerr-egress:3128',carried=['api.themoviedb.org'],direct=['request-gate','lab-way']))); sh('docker','restart','msvc-seerr'); wait(b.removesuffix('/api/v1'),'/api/v1/status'); print('held',ask('route_out'))
+    print('way out',ask('set_route_out',route=dict(proxy='http://seerr-egress:3128',carried=['api.themoviedb.org'],direct=['request-gate','lab-way']))); sh('docker','restart','msvc-seerr'); wait(b.removesuffix('/api/v1'),'/api/v1/status'); print('held',ask('route_out')); [wait(b.removesuffix('/api/v1'),'/api/v1/status') for _ in range(3)]
 rb=up('msvc-radarr',RADARR,7878,f'RADARR__AUTH__APIKEY={RKEY}','PUID=1000','PGID=1000')
 for _ in range(90):
     if call(rb,'GET','/api/v3/system/status',X_Api_Key=RKEY)[0]==200: break
