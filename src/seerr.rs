@@ -14,17 +14,19 @@ use lemonfiber_ports::http::{Http, Method, Request, Response, JSON};
 use lemonfiber_ports::media::Kind;
 use lemonfiber_ports::random::Random;
 use lemonfiber_ports::service::{
-    Failure, FulfilmentTarget, HouseholdRequest, IdentitySource, MediaServerLink, Occasion,
-    RegisteredTarget, Requesting, Requests, TargetFiling, Telling,
+    Arrivals, Failure, FulfilmentTarget, HouseholdRequest, IdentitySource, MediaServerLink,
+    Occasion, RegisteredTarget, Requesting, Requests, TargetFiling, Telling,
 };
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
 mod accounts;
 mod addressing;
+mod arriving;
 mod asking;
 mod carrying;
 mod linking;
+pub mod listing;
 mod members;
 mod moving;
 mod notices;
@@ -67,6 +69,9 @@ const PLAIN: u16 = 80;
 const SECURE: u16 = 443;
 
 const NO_MEDIA_SERVER: u8 = 4;
+
+/// The mode of a file the adapter keeps for itself: its owner's read and write alone.
+const OWNER_ONLY: u32 = 0o600;
 
 /// The account Seerr gives its owner.
 const OWNER: i64 = 1;
@@ -600,6 +605,14 @@ impl Requests for Seerr {
 
     async fn end_sessions(&self) -> Result<(), Failure> {
         sessions::ended(self, &self.shared).await
+    }
+
+    async fn follow_arrivals(
+        &self,
+        ours: &[RegisteredTarget],
+        heard: &[String],
+    ) -> Result<Arrivals, Failure> {
+        arriving::followed(self, ours, heard).await
     }
 
     async fn link_members(&self, members: &[String]) -> Result<(), Failure> {

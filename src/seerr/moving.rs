@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 
 use super::linking::{self, Held};
 use super::signing::{self, signing, Account, Server, Signing};
-use super::{accounts, asking, offered, plex, Seerr, MAIN_SETTINGS, NO_MEDIA_SERVER, OWNER};
+use super::{
+    accounts, asking, offered, plex, Seerr, MAIN_SETTINGS, NO_MEDIA_SERVER, OWNER, OWNER_ONLY,
+};
 
 /// The file the adapter keeps what Seerr held before a move in, while one is not done.
 const NOTED: &str = "moving.json";
@@ -27,9 +29,6 @@ const UNTOLD: &str = "switched-on.json";
 
 /// What it holds where Seerr's page signs members in through the media server again.
 const SIGN_IN_PAGE: &str = "sign-in-page";
-
-/// The mode each is written with: the owner's read and write alone, since one holds a key.
-const OWNER_ONLY: u32 = 0o600;
 
 const SIGNED_IN_THROUGH_PLEX: &str = "Seerr is set up on Plex, and its owner cannot be moved from \
      there to another media server";
@@ -45,7 +44,8 @@ const DAMAGED: &str = "nobody can sign in to Seerr through the media server: wha
      cannot be read. Run `lemonfiber seed`: it moves the owner again, and Seerr then signs the \
      household in";
 
-const PAGE_ON: &str = "what Seerr held before its owner was moved was lost, so its page signs the \
+pub(super) const PAGE_ON: &str =
+    "what Seerr held before its owner was moved was lost, so its page signs the \
      household in through the media server again, whether or not somebody had switched that off";
 
 const UNNAMED: &str = "Seerr's owner has yet to sign in on the media server it reaches, and no \
@@ -227,7 +227,7 @@ async fn signed_in_again(
     let reached = reached_again(&within, &before).await;
     signed_in.and(reached)?;
     if members {
-        kept(seerr, untold(&seerr.kept)).await?;
+        kept(seerr, to_tell(&seerr.kept)).await?;
     }
     put_right(&within, &before).await?;
     if members {
@@ -325,11 +325,29 @@ async fn noted(directory: &Path, before: &Before) -> Result<(), Unnoted> {
 }
 
 /// That Seerr's page signs members in again noted in `directory`, for the core to be told.
-async fn untold(directory: &Path) -> Result<(), Unnoted> {
+async fn to_tell(directory: &Path) -> Result<(), Unnoted> {
     let contents = serde_json::to_vec(&[SIGN_IN_PAGE])?;
     Ok(Shared::at(directory)
         .write(&SharedName::new(UNTOLD)?, contents, OWNER_ONLY)
         .await?)
+}
+
+/// What the adapter switched on in Seerr by itself and nobody has been told: its page, the
+/// one thing it does.
+pub(super) fn untold(seerr: &Seerr) -> Vec<String> {
+    let page = seerr.kept.join(UNTOLD).exists();
+    page.then(|| PAGE_ON.to_owned()).into_iter().collect()
+}
+
+/// What of it is among `heard` named no more.
+pub(super) async fn told(seerr: &Seerr, heard: &[String]) -> Result<(), Failure> {
+    let page = seerr.kept.join(UNTOLD);
+    if !page.exists() || !heard.iter().any(|one| one == PAGE_ON) {
+        return Ok(());
+    }
+    tokio::fs::remove_file(page)
+        .await
+        .map_err(|why| unnoted(seerr, &why))
 }
 
 /// What `directory` holds of a move that was not done, where one was not.

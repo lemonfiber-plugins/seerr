@@ -1,0 +1,14 @@
+{
+  "recorded_from": "ghcr.io/seerr-team/seerr@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2",
+  "note": "The curator it was handed is scanned from now on, and nothing stays off: the media server Seerr reaches lists no library.",
+  "request": {"method": "POST", "path": "/lemonfiber/request.intake/v1/follow_arrivals", "accept": "application/json"},
+  "response": {
+    "status": 200,
+    "headers": {"content-type": "application/json"},
+    "json": {
+      "besides": [],
+      "left": [],
+      "on": ["conformance"]
+    }
+  }
+}
