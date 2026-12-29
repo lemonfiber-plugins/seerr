@@ -58,7 +58,7 @@ time.sleep(10); idle(); sh('sudo','chmod','-R','a+rwX',str(DATA)); own={n:DATA/'
 for f in own.values(): f.write_text(f.read_text().replace('<season>','<season>\n  <mine>kept</mine>',1).replace('<plot />','<plot>Written by the owner</plot>').replace('<plot></plot>','<plot>Written by the owner</plot>').replace('<title>','<title>My own '))
 MINE={n:f.read_text() for n,f in own.items()}; print('OWN',repr(MINE['Lost']))
 time.sleep(1); sh('sudo','chmod','-R','a+rwX',str(DATA)); WAS={n:whole(ids[n]) for n in WAYS}; ON={n:files(n) for n in WAYS}
-print('WAS',WAS['Chernobyl']); print('FILES',list(ON['Chernobyl']))
+print('WAS',WAS['Lost']); print('FILES',list(ON['Lost']))
 def has(i): return tuple(len(call(m['base'],'GET',f'/Shows/{i}/{k}',Authorization=m['auth'])[1].get('Items',[])) for k in('Seasons','Episodes'))
 def compared(n,label,ask):
     i=ids[n]; before=has(i); r=ask(); t=time.time()
@@ -69,4 +69,7 @@ def compared(n,label,ask):
 for n,way in WAYS.items():
     if way: compared(n,'light',lambda: call(m['base'],'POST',f'/Items/{ids[n]}/Refresh{way}',Authorization=m['auth'])[0])
 compared('Succession','a whole look, nothing else',look)
-for n,f in own.items(): print('AFTERWARDS',n,'kept' if f.read_text()==MINE[n] else repr(f.read_text()))
+for n,f in own.items():
+    t=f.read_text(); print('AFTERWARDS',n,'| the whole file','the same' if t==MINE[n] else 'other','| title by hand','kept' if '<title>My own Season 1</title>' in t else 'LOST','| added element','kept' if '<mine>kept</mine>' in t else 'LOST','| shown as',[x.get('Name') for x in call(m['base'],'GET',f'/Shows/{ids[n]}/Seasons',Authorization=m['auth'])[1].get('Items',[])])
+    if t!=MINE[n]:
+        import difflib; print('\n'.join('DIFF '+l for l in difflib.unified_diff(MINE[n].splitlines(),t.splitlines(),lineterm='',n=0)))
