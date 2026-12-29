@@ -1,6 +1,8 @@
 //! Seerr asked to follow what arrives over one that keeps its libraries and targets as Seerr
 //! 3.5.2 does: a sync lists what the media server holds, off unless Seerr held it on.
 
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -444,4 +446,32 @@ async fn what_else_was_switched_on_is_named_until_it_is_heard_and_another_name_c
         let named = seerr.follow_arrivals(&[], &heard).await.ok();
         assert_eq!(named, Some(Arrivals::default()));
     }
+}
+
+/// A directory nothing can be written in or taken from keeps what was not told, and nothing
+/// is switched on.
+#[tokio::test]
+async fn a_directory_that_takes_no_change_is_refused_with_nothing_switched_on() {
+    let (held, kept) = (Held::new(), Scratch::new("seerr-arriving-sealed"));
+    held.now().radarr = vec![json!({"id": 0, "syncEnabled": true})];
+    let noted = std::fs::write(kept.path().join("switched-on.json"), "[\"sign-in-page\"]");
+    assert!(noted.is_ok(), "{noted:?}");
+    let sealed = std::fs::set_permissions(kept.path(), Permissions::from_mode(0o500));
+    let seerr = adapter(&held, kept.path());
+
+    let mut refused = Vec::new();
+    for heard in [vec![moving::PAGE_ON.to_owned()], Vec::new()] {
+        refused.push(seerr.follow_arrivals(&[], &heard).await);
+    }
+
+    let opened = std::fs::set_permissions(kept.path(), Permissions::from_mode(0o700));
+    assert!(sealed.is_ok() && opened.is_ok(), "{sealed:?} {opened:?}");
+    assert!(
+        refused
+            .iter()
+            .all(|one| matches!(one, Err(Failure::Refused { .. }))),
+        "{refused:?}"
+    );
+    assert!(kept.path().join("switched-on.json").exists());
+    assert!(!held.looks_in(FILMS));
 }
