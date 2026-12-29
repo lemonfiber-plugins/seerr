@@ -37,6 +37,7 @@ mod signing;
 mod targets;
 
 use members::{approves_own, MemberResource, MEMBERS, NOT_FOUND};
+use moving::Due;
 pub use plex::PLEX;
 use records::{RequestPage, RequestRecord, REQUEST_PAGE};
 use signing::{offered, signing, Signing};
@@ -370,12 +371,14 @@ impl Seerr {
             .decode(&response, "the public settings could not be read")
     }
 
-    async fn holds(&self, server: &Reached<'_>) -> Result<bool, Failure> {
+    async fn held_server(&self) -> Result<HeldServer, Failure> {
         let response = self.send(Method::Get, HELD_SERVER, None).await?;
-        let held: HeldServer = self
-            .endpoint
-            .decode(&response, "the media server Seerr holds could not be read")?;
-        Ok(held.is(server))
+        self.endpoint
+            .decode(&response, "the media server Seerr holds could not be read")
+    }
+
+    async fn holds(&self, server: &Reached<'_>) -> Result<bool, Failure> {
+        Ok(self.held_server().await?.is(server))
     }
 
     fn reached<'a>(&self, server_url: &'a str) -> Result<Reached<'a>, Failure> {
@@ -449,6 +452,27 @@ impl Requests for Seerr {
             Signing::Keyed(..) => Err(unsupported(OWNER_FROM_A_SIGN_IN)),
             Signing::Plex(Some(token)) => plex::signed_in(self, token).await,
             Signing::Plex(None) => Err(self.endpoint.refused(plex::OWNER_SIGNS_IN)),
+        }
+    }
+
+    async fn owner_due(&self, source: &IdentitySource) -> Result<bool, Failure> {
+        let Some(server) = signing::server(source)? else {
+            return Ok(false);
+        };
+        if moving::damaged(self).await {
+            return Ok(true);
+        }
+        self.mended().await?;
+        let answered = self.send(Method::Get, OWN_ACCOUNT, None).await?;
+        match self.endpoint.expect_success(&answered) {
+            Ok(()) => {}
+            Err(Failure::Unauthorised { .. }) => return Ok(true),
+            Err(failure) => return Err(failure),
+        }
+        match moving::due(self, source, server, &answered).await? {
+            Due::SignIn => Ok(true),
+            Due::Nothing | Due::Number | Due::Refused(_) => Ok(false),
+            Due::Untold(failure) => Err(failure),
         }
     }
 

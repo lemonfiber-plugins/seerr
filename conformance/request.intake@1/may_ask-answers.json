@@ -1,0 +1,10 @@
+{
+  "recorded_from": "ghcr.io/seerr-team/seerr@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2",
+  "note": "What taking that member's asking away would take, said and nothing taken.",
+  "request": {"method": "POST", "path": "/lemonfiber/request.intake/v1/may_ask", "accept": "application/json"},
+  "response": {
+    "status": 200,
+    "headers": {"content-type": "application/json"},
+    "json": {"taken": 32}
+  }
+}

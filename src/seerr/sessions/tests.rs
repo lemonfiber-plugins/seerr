@@ -147,6 +147,25 @@ async fn settings_others_may_change_and_a_link_in_their_place_are_refused() {
 }
 
 #[tokio::test]
+async fn a_directory_that_takes_no_file_is_said_and_the_settings_stay() {
+    let (shared, settings) = sharing("sessions-closed", HELD, 0o644);
+    let closed = |mode: u32| {
+        let permitted = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(shared.path(), permitted).is_ok()
+    };
+    assert!(closed(0o555));
+
+    let refused = refusal(seerr(&shared, stopped()).0.end_sessions().await);
+
+    assert!(closed(0o755));
+    assert!(refused.contains("read or written"), "{refused}");
+    assert_eq!(
+        std::fs::read_to_string(&settings).ok().as_deref(),
+        Some(HELD)
+    );
+}
+
+#[tokio::test]
 async fn a_refusal_never_says_the_secret_or_the_key() {
     let (shared, _) = sharing("sessions-unsaid", HELD, 0o666);
     let refused = refusal(seerr(&shared, stopped()).0.end_sessions().await);
