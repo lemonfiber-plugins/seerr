@@ -15,19 +15,34 @@ use serde::{Deserialize, Serialize};
 
 use super::linking::{self, Held};
 use super::signing::{self, signing, Account, Server, Signing};
-use super::{accounts, asking, offered, plex, Seerr, MAIN_SETTINGS, NO_MEDIA_SERVER, OWNER};
+use super::{
+    accounts, asking, offered, plex, Seerr, MAIN_SETTINGS, NO_MEDIA_SERVER, OWNER, OWNER_ONLY,
+};
 
 /// The file the adapter keeps what Seerr held before a move in, while one is not done.
 const NOTED: &str = "moving.json";
 
-/// The mode it is written with: the owner's read and write alone, since it holds a key.
-const OWNER_ONLY: u32 = 0o600;
+/// The file the adapter keeps what it switched on in Seerr by itself in, until the core has
+/// been told.
+const UNTOLD: &str = "switched-on.json";
+
+/// What it holds where Seerr's page signs members in through the media server again.
+const SIGN_IN_PAGE: &str = "sign-in-page";
 
 const SIGNED_IN_THROUGH_PLEX: &str = "Seerr is set up on Plex, and its owner cannot be moved from \
      there to another media server";
 
 const AT_ANOTHER: &str = "Seerr reaches another media server than the one named, so its owner was \
      not signed in there";
+
+const DAMAGED: &str = "nobody can sign in to Seerr through the media server: what it held before \
+     its owner was moved is in moving.json, in the Seerr adapter's own directory, and that file \
+     cannot be read. Run `lemonfiber seed`: it moves the owner again, and Seerr then signs the \
+     household in";
+
+pub(super) const PAGE_ON: &str =
+    "what Seerr held before its owner was moved was lost, so its page signs the \
+     household in through the media server again, whether or not somebody had switched that off";
 
 const NOT_NOTED: &str = "what Seerr held before its owner moves could not be kept or read";
 
@@ -89,7 +104,7 @@ pub(super) async fn owner(
         there => there?,
     };
     if !accounts::holds(&there, &id) {
-        return signed_in_again(seerr, server, account).await;
+        return signed_in_again(seerr, server, account, None).await;
     }
     if held == Some(server.number()) {
         Ok(())
@@ -100,12 +115,35 @@ pub(super) async fn owner(
     }
 }
 
+/// Whether a move was cut off and the note of what Seerr held before it cannot be made out.
+pub(super) async fn damaged(seerr: &Seerr) -> bool {
+    let _moving = seerr.moving.lock().await;
+    before(&seerr.kept)
+        .await
+        .is_err_and(|why| why.is::<serde_json::Error>())
+}
+
+/// Seerr's owner signed in on the media server `source` is, over a note that cannot be made
+/// out: `source` says in its place which one Seerr is on and whether it signs members in.
+pub(super) async fn anew(seerr: &Seerr, source: &IdentitySource) -> Result<(), Failure> {
+    let Signing::Named { server, account } = signing(source)? else {
+        return Err(seerr.endpoint.refused(DAMAGED));
+    };
+    if !seerr.holds(&seerr.reached(&source.at)?).await? {
+        return Err(seerr.endpoint.refused(AT_ANOTHER));
+    }
+    signed_in_again(seerr, server, account, Some(source.members_sign_in)).await
+}
+
 /// The owner signed in as `account` on the `server` Seerr already reaches, with what Seerr
-/// holds now noted first and put right after, whatever the sign-in came to.
+/// holds now noted first and put right after, whatever the sign-in came to. Where what it
+/// held is lost, `members` says whether its page signs them in, and the note that cannot be
+/// made out stays until everything is right.
 async fn signed_in_again(
     seerr: &Seerr,
     server: Server,
     account: Account<'_>,
+    members: Option<bool>,
 ) -> Result<(), Failure> {
     let _moving = seerr.moving.lock().await;
     let within = seerr.within();
@@ -113,18 +151,34 @@ async fn signed_in_again(
     let main = main(&within).await?;
     let before = Before {
         link: linking::held(&within).await?,
-        number: main.media_server_type,
-        offered: main.media_server_login,
+        number: members.map_or(main.media_server_type, |_| server.number()),
+        offered: members.unwrap_or(main.media_server_login),
     };
-    noted(&seerr.kept, &before)
-        .await
-        .map_err(|why| unnoted(seerr, &why))?;
+    if members.is_none() {
+        noted(&seerr.kept, &before)
+            .await
+            .map_err(|why| unnoted(seerr, &why))?;
+    }
     let signed_in = match closed(&within).await {
         Ok(()) => signing::again(&within, server, account, settings.email.as_deref()).await,
         Err(failure) => Err(failure),
     };
-    let right = put_right(&within, &before).await;
-    signed_in.and(right)
+    let Some(members) = members else {
+        let right = put_right(&within, &before).await;
+        return signed_in.and(right);
+    };
+    let reached = reached_again(&within, &before).await;
+    signed_in.and(reached)?;
+    if members {
+        to_tell(&seerr.kept)
+            .await
+            .map_err(|why| unnoted(seerr, &why))?;
+    }
+    put_right(&within, &before).await?;
+    if members {
+        eprintln!("seerr-adapter: {PAGE_ON}");
+    }
+    Ok(())
 }
 
 /// What a move cut off left undone, put right: nothing where none was.
@@ -135,17 +189,27 @@ pub(super) async fn mended(seerr: &Seerr) -> Result<(), Failure> {
     let _moving = seerr.moving.lock().await;
     let before = before(&seerr.kept)
         .await
-        .map_err(|why| unnoted(seerr, &why))?;
+        .map_err(|why| unread(seerr, &why))?;
     match before {
         Some(before) => put_right(&seerr.within(), &before).await,
         None => Ok(()),
     }
 }
 
-/// Seerr reaching the media server it held `before` where it reaches none now, and taking the
-/// household's for the one it took it for where no sign-in gave it another. Its page signs
-/// members in again only once both hold; each is tried whether or not the other came through.
+/// Seerr reaching and taking a media server as `before` a move, its page signing members in
+/// again only once both hold, and then the note of the move taken away.
 async fn put_right(seerr: &Seerr, before: &Before) -> Result<(), Failure> {
+    reached_again(seerr, before).await?;
+    offered(seerr, before.offered).await?;
+    forgotten(&seerr.kept)
+        .await
+        .map_err(|why| unnoted(seerr, &why))
+}
+
+/// Seerr reaching the media server it held `before` where it reaches none now, and taking the
+/// household's for the one it took it for where no sign-in gave it another; each is tried
+/// whether or not the other came through.
+async fn reached_again(seerr: &Seerr, before: &Before) -> Result<(), Failure> {
     let reached = match linking::held(seerr).await {
         Ok(held) if held.is_nowhere() => linking::put_back(seerr, &before.link).await,
         Ok(_) => Ok(()),
@@ -158,11 +222,7 @@ async fn put_right(seerr: &Seerr, before: &Before) -> Result<(), Failure> {
         Ok(_) => Ok(()),
         Err(failure) => Err(failure),
     };
-    reached.and(taken)?;
-    offered(seerr, before.offered).await?;
-    forgotten(&seerr.kept)
-        .await
-        .map_err(|why| unnoted(seerr, &why))
+    reached.and(taken)
 }
 
 async fn main(seerr: &Seerr) -> Result<Main, Failure> {
@@ -205,6 +265,32 @@ async fn noted(directory: &Path, before: &Before) -> Result<(), Unnoted> {
         .await?)
 }
 
+/// That Seerr's page signs members in again noted in `directory`, for the core to be told.
+async fn to_tell(directory: &Path) -> Result<(), Unnoted> {
+    let contents = serde_json::to_vec(&[SIGN_IN_PAGE])?;
+    Ok(Shared::at(directory)
+        .write(&SharedName::new(UNTOLD)?, contents, OWNER_ONLY)
+        .await?)
+}
+
+/// What the adapter switched on in Seerr by itself and nobody has been told: its page, the
+/// one thing it does.
+pub(super) fn untold(seerr: &Seerr) -> Vec<String> {
+    let page = seerr.kept.join(UNTOLD).exists();
+    page.then(|| PAGE_ON.to_owned()).into_iter().collect()
+}
+
+/// What of it is among `heard` named no more.
+pub(super) async fn told(seerr: &Seerr, heard: &[String]) -> Result<(), Failure> {
+    let page = seerr.kept.join(UNTOLD);
+    if !page.exists() || !heard.iter().any(|one| one == PAGE_ON) {
+        return Ok(());
+    }
+    tokio::fs::remove_file(page)
+        .await
+        .map_err(|why| unnoted(seerr, &why))
+}
+
 /// What `directory` holds of a move that was not done, where one was not.
 async fn before(directory: &Path) -> Result<Option<Before>, Unnoted> {
     let contents = Shared::at(directory).read(&SharedName::new(NOTED)?).await?;
@@ -220,4 +306,13 @@ async fn forgotten(directory: &Path) -> std::io::Result<()> {
 
 fn unnoted(seerr: &Seerr, why: &dyn std::fmt::Display) -> Failure {
     seerr.endpoint.refused(&format!("{NOT_NOTED}: {why}"))
+}
+
+/// Why the note of a move cut off could not be read.
+fn unread(seerr: &Seerr, why: &Unnoted) -> Failure {
+    if why.is::<serde_json::Error>() {
+        seerr.endpoint.refused(DAMAGED)
+    } else {
+        unnoted(seerr, why)
+    }
 }

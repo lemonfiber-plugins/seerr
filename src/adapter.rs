@@ -14,6 +14,9 @@ pub const ADDRESS: &str = "http://seerr:5055";
 /// The part of `upstream.json` holding the key Seerr answers its API to.
 pub const API_KEY: &str = "api_key";
 
+/// Where this adapter finds Seerr's own configuration directory.
+pub const SHARED: &str = "/seerr";
+
 /// The upstream this adapter fronts, as its project names itself.
 pub const UPSTREAM: &str = "Seerr";
 

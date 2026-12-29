@@ -24,6 +24,11 @@ const PROFILE_NAME: &str = "activeProfileName";
 
 const DIRECTORY: &str = "activeDirectory";
 
+const NAME: &str = "name";
+
+/// Whether Seerr looks at a target for what is there.
+const SCANNED: &str = "syncEnabled";
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TargetResource {
@@ -78,7 +83,7 @@ pub(super) async fn add_fulfilment_target(
     };
 
     let fields: serde_json::Map<String, serde_json::Value> = [
-        ("name", serde_json::json!(target.name)),
+        (NAME, serde_json::json!(target.name)),
         ("hostname", serde_json::json!(target.at.host)),
         ("port", serde_json::json!(target.at.port)),
         ("baseUrl", serde_json::json!(target.at.base)),
@@ -214,6 +219,21 @@ pub(super) async fn refile_fulfilment_target(
         ],
     )
     .await
+}
+
+/// Seerr looking at `held` for what is there, and the name it has in Seerr where Seerr did
+/// not before.
+pub(super) async fn scanned(
+    seerr: &Seerr,
+    held: &RegisteredTarget,
+) -> Result<Option<String>, Failure> {
+    let target = held_as(seerr, held).await?;
+    if target.get(SCANNED).and_then(serde_json::Value::as_bool) == Some(true) {
+        return Ok(None);
+    }
+    rewritten(seerr, held, [(SCANNED, serde_json::json!(true))]).await?;
+    let name = target.get(NAME).and_then(serde_json::Value::as_str);
+    Ok(Some(name.unwrap_or(&held.at.host).to_owned()))
 }
 
 pub(super) async fn test_fulfilment_target(

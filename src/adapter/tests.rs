@@ -20,6 +20,7 @@ fn seerr(fake: &Arc<Fake>) -> Arc<Seerr> {
         "http://seerr:5055",
         Arc::new(('a'..='p').collect::<String>()),
         &std::env::temp_dir(),
+        &std::env::temp_dir(),
         Arc::new(FixedRandom(None)),
     ))
 }

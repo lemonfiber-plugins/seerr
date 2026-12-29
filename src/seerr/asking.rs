@@ -243,6 +243,10 @@ impl Approving for Seerr {
         decide(self, request, approve).await
     }
 
+    async fn may_ask(&self, id: &str) -> Result<Holding, Failure> {
+        Ok(taking(self, id).await?.1)
+    }
+
     async fn hold_requests(&self, id: &str) -> Result<Holding, Failure> {
         hold_requests(self, id).await
     }
@@ -395,12 +399,16 @@ async fn decide(seerr: &Seerr, request: i64, approve: bool) -> Result<(), Failur
     seerr.endpoint.expect_success(&ruled)
 }
 
+/// What taking away the account `id`'s asking leaves of its permissions, and what it takes:
+/// nothing from an administrator, nor from an account Seerr does not hold.
+async fn taking(seerr: &Seerr, id: &str) -> Result<(u64, Holding), Failure> {
+    let held = seerr.asking_of(id).await?;
+    let (left, taken) = held.map_or((0, 0), without_asking);
+    Ok((left, Holding { taken }))
+}
+
 async fn hold_requests(seerr: &Seerr, id: &str) -> Result<Holding, Failure> {
-    let Some(held) = seerr.asking_of(id).await? else {
-        return Ok(Holding::default());
-    };
-    let (left, taken) = without_asking(held);
-    let holding = Holding { taken };
+    let (left, holding) = taking(seerr, id).await?;
     if !holding.anything() {
         return Ok(holding);
     }

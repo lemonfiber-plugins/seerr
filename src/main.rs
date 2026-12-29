@@ -10,9 +10,6 @@ use lemonfiber_adapter_kit::web::Web;
 use lemonfiber_contract::adapter::about_path;
 use seerr_adapter::seerr::{listing, Seerr};
 
-/// Where Seerr's own directory lands in the adapter's container.
-const SEERR: &str = "/seerr";
-
 /// The variable saying whether Seerr may fetch the anime list.
 const ANIME_LIST: &str = "SEERR_ANIME_LIST";
 
@@ -40,7 +37,7 @@ async fn serve(settings: &Settings) -> Result<(), String> {
     }
     let fetched =
         std::env::var(ANIME_LIST).is_ok_and(|held| lemonfiber_words::setting::reads_as_on(&held));
-    if let Err(why) = listing::kept(Path::new(SEERR), fetched) {
+    if let Err(why) = listing::kept(Path::new(seerr_adapter::adapter::SHARED), fetched) {
         eprintln!("seerr-adapter: the list Seerr matches anime by could not be put right: {why}");
     }
     let web = Web::new().map_err(|why| format!("no HTTP client could be made: {why}"))?;
@@ -52,6 +49,7 @@ async fn serve(settings: &Settings) -> Result<(), String> {
             seerr_adapter::adapter::API_KEY,
         )),
         &settings.configuration,
+        Path::new(seerr_adapter::adapter::SHARED),
         Arc::new(lemonfiber_random::Os),
     );
     let seerr = Arc::new(seerr);
