@@ -1,0 +1,32 @@
+name: probe-follows
+on:
+  push:
+    branches: [probe/behind-egress]
+permissions:
+  contents: read
+concurrency:
+  group: probe-behind-egress
+  cancel-in-progress: true
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [jellyfin, emby]
+        way: ['gated egressed']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo build --release --locked --bin seerr-adapter
+      - run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null
+      - run: |
+          echo "SONARR_IMAGE=lscr.io/linuxserver/sonarr@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc" >> "$GITHUB_ENV"
+          echo "RADARR_ADAPTER=ghcr.io/lemonfiber-plugins/radarr@sha256:afee5a5dbc8d89c61d4c4d5af1fb56c491cb74bd3480c5b46e9ca0acafc399ce" >> "$GITHUB_ENV"
+          echo "SONARR_ADAPTER=ghcr.io/lemonfiber-plugins/sonarr@sha256:8897bcf59767ee6586edf984d3b25687521abe6a93ebb4fe6796ef0a990d2671" >> "$GITHUB_ENV"
+          echo "EGRESS_IMAGE=ghcr.io/lemonfiber/egress:main-138d85355e5f" >> "$GITHUB_ENV"
+          echo "GATE_IMAGE=ghcr.io/lemonfiber/request-gate@sha256:53baae12432a3d4e765c412f7a865b3d4a72b0dde5b38cc3c53380ffb62987c7" >> "$GITHUB_ENV"
+          python3 -c "import sys; sys.path.insert(0,'probe'); import lab; print(lab.EMBY, lab.JF, lab.SEERR, sep='\n')" | xargs -n1 docker pull -q
+      - run: python3 -u probe/follows.py ${{ matrix.kind }} ${{ matrix.way }}
