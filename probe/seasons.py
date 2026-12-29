@@ -17,10 +17,9 @@ sh('docker','network','create',NET,ok=False)
 for r in('still','watched'): show(r,'Game of Thrones','Season 01',[1],('Game of Thrones',1399)); 
 m=media('jellyfin'); print('JELLYFIN',call(m['base'],'GET','/System/Info/Public')[1].get('Version'))
 for r,on in(('still',False),('watched',True)): print('library',r,call(m['base'],'POST',f'/Library/VirtualFolders?name={r}&collectionType=tvshows&paths=%2Fdata%2F{r}&refreshLibrary=true',{'LibraryOptions':{'EnableRealtimeMonitor':on}},Authorization=m['auth'])[0])
-q='api_key='+m['key']
 def held(when):
-    for s in sorted(call(m['base'],'GET',f'/Items?Recursive=true&IncludeItemTypes=Series&Fields=Path&{q}')[1].get('Items',[]),key=lambda s:s.get('Path') or ''):
-        se=call(m['base'],'GET',f'/Shows/{s["Id"]}/Seasons?{q}')[1].get('Items',[]); ep=call(m['base'],'GET',f'/Items?Recursive=true&IncludeItemTypes=Episode&ParentId={s["Id"]}&{q}')[1].get('Items',[])
+    for s in sorted(call(m['base'],'GET',f'/Items?Recursive=true&IncludeItemTypes=Series&Fields=Path',Authorization=m['auth'])[1].get('Items',[]),key=lambda s:s.get('Path') or ''):
+        se=call(m['base'],'GET',f'/Shows/{s["Id"]}/Seasons',Authorization=m['auth'])[1].get('Items',[]); ep=call(m['base'],'GET',f'/Items?Recursive=true&IncludeItemTypes=Episode&ParentId={s["Id"]}',Authorization=m['auth'])[1].get('Items',[])
         print(f'{when:34}',s.get('Path'),'SEASONS',[(x['Name'],x.get('IndexNumber'),x.get('LocationType')) for x in se],'EPISODES',[(x.get('ParentIndexNumber'),x.get('IndexNumber'),bool(x.get('SeasonId'))) for x in ep],flush=True)
 for t in(10,30,60): time.sleep(10 if t==10 else 20 if t==30 else 30); held(f'before anything arrives, {t} s')
 for r in('still','watched'):
