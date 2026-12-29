@@ -27,9 +27,10 @@ def call(base,method,path,body=None,opener=None,timeout=60,**h):
     try: return s,json.loads(t)
     except ValueError: return s,t
 def wait(base,path,n=120):
+    began=time.time()
     for _ in range(n):
-        s,_b=call(base,'GET',path,timeout=5)
-        if 200<=s<500 and s!=404: return
+        asked=time.time(); s,_b=call(base,'GET',path,timeout=60)
+        if 200<=s<500 and s!=404: print('ANSWERED',path,s,'after %.1f s, the call itself %.1f s'%(time.time()-began,time.time()-asked),flush=True); return
         time.sleep(1)
     raise SystemExit(f'{base}{path} never answered')
 def ready(b):

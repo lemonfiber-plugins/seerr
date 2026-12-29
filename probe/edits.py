@@ -14,9 +14,9 @@ def show(root,name,season,eps,nfo=None):
     for e in eps: sh('cp',SRC,str(d/f'{name} S01E0{e}.mkv'))
     sh('sudo','chmod','-R','a+rwX',str(DATA))
 sh('docker','network','create',NET,ok=False)
-for r in('still',): show(r,'Game of Thrones','Season 01',[1],('Game of Thrones',1399)); 
+for r in('still','plain'): show(r,'Game of Thrones','Season 01',[1],('Game of Thrones',1399)); 
 m=media('jellyfin'); print('JELLYFIN',call(m['base'],'GET','/System/Info/Public')[1].get('Version'))
-for r,on in(('still',False),): print('library',r,call(m['base'],'POST',f'/Library/VirtualFolders?name={r}&collectionType=tvshows&paths=%2Fdata%2F{r}&refreshLibrary=true',{'LibraryOptions':{'EnableRealtimeMonitor':on,'SaveLocalMetadata':True,'MetadataSavers':['Nfo']}},Authorization=m['auth'])[0])
+for r,saves in(('still',True),('plain',False)): print('library',r,call(m['base'],'POST',f'/Library/VirtualFolders?name={r}&collectionType=tvshows&paths=%2Fdata%2F{r}&refreshLibrary=true',{'LibraryOptions':{'EnableRealtimeMonitor':False,'SaveLocalMetadata':saves,'MetadataSavers':['Nfo'] if saves else []}},Authorization=m['auth'])[0])
 def held(when):
     for s in sorted(call(m['base'],'GET',f'/Items?Recursive=true&IncludeItemTypes=Series&Fields=Path',Authorization=m['auth'])[1].get('Items',[]),key=lambda s:s.get('Path') or ''):
         se=call(m['base'],'GET',f'/Shows/{s["Id"]}/Seasons',Authorization=m['auth'])[1].get('Items',[]); ep=call(m['base'],'GET',f'/Items?Recursive=true&IncludeItemTypes=Episode&ParentId={s["Id"]}',Authorization=m['auth'])[1].get('Items',[])
@@ -30,9 +30,9 @@ def idle():
 time.sleep(5); idle(); time.sleep(5); held('made')
 print('SCHEDULE',[(t['Name'],t['Triggers']) for t in call(m['base'],'GET','/ScheduledTasks',Authorization=m['auth'])[1] if t.get('Key')=='RefreshLibrary'])
 import base64,hashlib,struct,zlib
-F='&ReplaceAllMetadata=false&ReplaceAllImages=false'
-WAYS={'Chernobyl':'','Severance':'?Recursive=true','Andor':'?Recursive=true&MetadataRefreshMode=FullRefresh&ImageRefreshMode=Default'+F,'Fargo':'?Recursive=false&MetadataRefreshMode=None&ImageRefreshMode=None'+F,'Lost':'?Recursive=true&MetadataRefreshMode=None&ImageRefreshMode=None'+F,'Succession':'?Recursive=true&MetadataRefreshMode=ValidationOnly&ImageRefreshMode=ValidationOnly'+F}
-for n in WAYS: show('still',n,'Season 01',[1,2])
+LIGHT='?Recursive=false&MetadataRefreshMode=None&ImageRefreshMode=None&ReplaceAllMetadata=false&ReplaceAllImages=false'
+WAYS={'Fargo':LIGHT,'Lost':LIGHT,'Chernobyl':LIGHT,'Succession':None}; ROOT={'Chernobyl':'plain'}
+for n in WAYS: show(ROOT.get(n,'still'),n,'Season 01',[1,2])
 print('look',look()); time.sleep(3); idle(); time.sleep(15)
 def png(r,g,b):
     raw=b''.join(b'\0'+bytes((r,g,b))*60 for _ in range(90)); c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)); return b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',60,90,8,2,0,0,0))+c(b'IDAT',zlib.compress(raw))+c(b'IEND',b'')
@@ -44,19 +44,28 @@ def raw(method,path,data=None,kind=None):
 USER=call(m['base'],'GET','/Users/Me',Authorization=m['auth'])[1]['Id']
 def item(i): return call(m['base'],'GET',f'/Items/{i}?userId={USER}',Authorization=m['auth'])[1]
 def shown(i): x=item(i); return dict(name=x.get('Name'),overview=(x.get('Overview') or '')[:40],genres=x.get('Genres'),locked=x.get('LockedFields'),lock=x.get('LockData'),tags=x.get('Tags'),studios=[y['Name'] for y in x.get('Studios') or []],rating=x.get('OfficialRating'),ids=x.get('ProviderIds'),picture=hashlib.sha256(raw('GET',f'/Items/{i}/Images/Primary')[1]).hexdigest()[:12],backdrops=len(x.get('BackdropImageTags') or []))
-def files(n): return {str(f.relative_to(DATA/'still'/n)):(hashlib.sha256(f.read_bytes()).hexdigest()[:10],f.stat().st_mtime_ns) for f in sorted((DATA/'still'/n).rglob('*')) if f.is_file()}
+def episodes(i): return {x['Name']:shown(x['Id']) for x in call(m['base'],'GET','/Items?Recursive=true&IncludeItemTypes=Episode&Fields=Path',Authorization=m['auth'])[1].get('Items',[]) if x.get('SeriesId')==i}
+def whole(i): return dict(series=shown(i),episodes=episodes(i))
+def files(n): return {str(f.relative_to(DATA/ROOT.get(n,'still')/n)):(hashlib.sha256(f.read_bytes()).hexdigest()[:10],f.stat().st_mtime_ns) for f in sorted((DATA/ROOT.get(n,'still')/n).rglob('*')) if f.is_file()}
 ids={pathlib.Path(x['Path']).name:x['Id'] for x in call(m['base'],'GET','/Items?Recursive=true&IncludeItemTypes=Series&Fields=Path',Authorization=m['auth'])[1].get('Items',[])}; print('ids',len(ids))
 for n in WAYS:
     i=ids[n]; x=item(i); x.update(Name=f'My own {n}',Overview='Written by hand',Genres=['Chosen'],GenreItems=[{'Name':'Chosen'}],Tags=['ours'],LockedFields=['Overview'])
     print('change',n,call(m['base'],'POST',f'/Items/{i}',x,Authorization=m['auth'])[0],'picture',raw('POST',f'/Items/{i}/Images/Primary',base64.b64encode(png(200,30,90)),'image/png')[0])
-time.sleep(10); idle(); sh('sudo','chmod','-R','a+rwX',str(DATA)); WAS={n:shown(ids[n]) for n in WAYS}; ON={n:files(n) for n in WAYS}
+for n in WAYS:
+    for x in [x for x in call(m['base'],'GET','/Items?Recursive=true&IncludeItemTypes=Episode',Authorization=m['auth'])[1].get('Items',[]) if x.get('SeriesId')==ids[n]][:1]:
+        e=item(x['Id']); e.update(Name=f'My own episode of {n}',Overview='An episode by hand',LockedFields=['Name']); print('change episode',n,call(m['base'],'POST',f"/Items/{x['Id']}",e,Authorization=m['auth'])[0])
+time.sleep(10); idle(); sh('sudo','chmod','-R','a+rwX',str(DATA)); own=DATA/'still'/'Lost'/'Season 01'/'season.nfo'
+print('THE SEASON FILE',own.read_text() if own.exists() else 'none'); own.write_text(own.read_text().replace('<season>','<season>\n  <plot>Written by the owner</plot>\n  <mine>kept</mine>',1) if own.exists() else '<season><plot>Written by the owner</plot><mine>kept</mine></season>'); MINE=own.read_text()
+time.sleep(1); sh('sudo','chmod','-R','a+rwX',str(DATA)); WAS={n:whole(ids[n]) for n in WAYS}; ON={n:files(n) for n in WAYS}
 print('WAS',WAS['Chernobyl']); print('FILES',list(ON['Chernobyl']))
 def has(i): return tuple(len(call(m['base'],'GET',f'/Shows/{i}/{k}',Authorization=m['auth'])[1].get('Items',[])) for k in('Seasons','Episodes'))
+def compared(n,label,ask):
+    i=ids[n]; before=has(i); r=ask(); t=time.time()
+    while time.time()-t<60 and has(i)!=(1,2): time.sleep(1)
+    took=time.time()-t; time.sleep(30); idle(); sh('sudo','chmod','-R','a+rX',str(DATA)); now=whole(i); on=files(n)
+    new=[f for f in on if f not in ON[n]]; gone=[f for f in ON[n] if f not in on]; other=[f for f in on if f in ON[n] and on[f][0]!=ON[n][f][0]]; touched=[f for f in on if f in ON[n] and on[f][0]==ON[n][f][0] and on[f][1]!=ON[n][f][1]]
+    print('ASKED',n,label,r,'| season, episodes',before,'->',has(i),'after %.0f s'%took,'| SERIES','kept' if now['series']==WAS[n]['series'] else 'CHANGED '+str((WAS[n]['series'],now['series'])),'| EPISODES','kept' if now['episodes']==WAS[n]['episodes'] else 'CHANGED '+str((WAS[n]['episodes'],now['episodes'])),'| FILES','kept' if on==ON[n] else f'new {new} gone {gone} changed {other} written again {touched}',flush=True)
 for n,way in WAYS.items():
-    i=ids[n]; before=has(i); r=call(m['base'],'POST',f'/Items/{i}/Refresh{way}',Authorization=m['auth'])[0]; t=time.time()
-    while time.time()-t<40 and has(i)!=(1,2): time.sleep(1)
-    took=time.time()-t; time.sleep(30); sh('sudo','chmod','-R','a+rX',str(DATA)); now=shown(i); on=files(n); gone=[f for f in ON[n] if f not in on]; new=[f for f in on if f not in ON[n]]; other=[f for f in on if f in ON[n] and on[f][0]!=ON[n][f][0]]; touched=[f for f in on if f in ON[n] and on[f][0]==ON[n][f][0] and on[f][1]!=ON[n][f][1]]
-    print('ASKED',n,way or '(nothing said)',r,'| season, episodes',before,'->',has(i),'after %.0f s'%took,'| DETAILS','kept' if now==WAS[n] else 'CHANGED '+str({k:(WAS[n][k],now[k]) for k in now if now[k]!=WAS[n][k]}),'| FILES','kept' if on==ON[n] else f'new {new} gone {gone} changed {other} written again {touched}',flush=True)
-quiet={n:(shown(ids[n]),files(n)) for n in WAYS}; print('look',look()); time.sleep(3); idle(); time.sleep(20); sh('sudo','chmod','-R','a+rX',str(DATA))
-for n in WAYS: print('A WHOLE LOOK, for comparison',n,'details','kept' if shown(ids[n])==quiet[n][0] else 'changed','files',[f for f in files(n) if files(n)[f]!=quiet[n][1].get(f)])
-print('NAMING',[(x.get('SeriesName'),bool(x.get('SeriesId'))) for x in call(m['base'],'GET','/Items?Recursive=true&IncludeItemTypes=Episode&SortBy=DateCreated&SortOrder=Descending&Limit=4',Authorization=m['auth'])[1].get('Items',[])])
+    if way: compared(n,'light',lambda: call(m['base'],'POST',f'/Items/{ids[n]}/Refresh{way}',Authorization=m['auth'])[0])
+print('THE OWNERS SEASON FILE','kept' if own.read_text()==MINE else 'CHANGED TO '+own.read_text())
+compared('Succession','a whole look, nothing else',look)
