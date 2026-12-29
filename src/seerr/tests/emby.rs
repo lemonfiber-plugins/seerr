@@ -315,3 +315,20 @@ async fn an_owner_is_held_to_the_media_server_without_a_password_as_far_as_that_
         assert!(written(&http).is_empty(), "{why}");
     }
 }
+
+/// **An owner who is not due a sign-in is signed in nowhere**, though Seerr is held to the
+/// media server without a credential.
+#[tokio::test]
+async fn an_owner_not_due_a_sign_in_is_signed_in_nowhere() {
+    let http = holding(
+        AT_EMBY,
+        EMBY,
+        Answer::reply(200, EMBYS),
+        Answer::reply(200, "{}"),
+    );
+    let seerr = seerr(&http);
+    let source = unnamed(emby(ROUTE));
+    assert_eq!(seerr.owner_due(&source).await.ok(), Some(false));
+    assert!(seerr.establish(&source).await.is_ok());
+    assert!(written(&http).is_empty());
+}
