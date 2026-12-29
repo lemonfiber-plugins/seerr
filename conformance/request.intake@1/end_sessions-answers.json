@@ -1,0 +1,10 @@
+{
+  "recorded_from": "ghcr.io/seerr-team/seerr@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2",
+  "note": "Seerr still answers, and its sessions end only while it stands stopped: refused, and nothing changed.",
+  "request": {"method": "POST", "path": "/lemonfiber/request.intake/v1/end_sessions", "accept": "application/json"},
+  "response": {
+    "status": 500,
+    "headers": {"content-type": "application/problem+json"},
+    "json": {"detail": "Seerr still answers, and its sessions end only while it is stopped, so nothing was changed", "type": "refused"}
+  }
+}
