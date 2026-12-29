@@ -12,7 +12,7 @@ def show(root,name,season,eps,nfo=None):
     d=DATA/root/name/season; d.mkdir(parents=True,exist_ok=True)
     if nfo: (DATA/root/name/'tvshow.nfo').write_text(f'<tvshow><title>{nfo[0]}</title><tmdbid>{nfo[1]}</tmdbid><uniqueid type="tmdb" default="true">{nfo[1]}</uniqueid></tvshow>')
     for e in eps: sh('cp',SRC,str(d/f'{name} S01E0{e}.mkv'))
-    sh('chmod','-R','a+rwX',str(DATA))
+    sh('sudo','chmod','-R','a+rwX',str(DATA))
 sh('docker','network','create',NET,ok=False)
 for r in('still',): show(r,'Game of Thrones','Season 01',[1],('Game of Thrones',1399)); 
 m=media('jellyfin'); print('JELLYFIN',call(m['base'],'GET','/System/Info/Public')[1].get('Version'))
@@ -49,14 +49,14 @@ ids={pathlib.Path(x['Path']).name:x['Id'] for x in call(m['base'],'GET','/Items?
 for n in WAYS:
     i=ids[n]; x=item(i); x.update(Name=f'My own {n}',Overview='Written by hand',Genres=['Chosen'],GenreItems=[{'Name':'Chosen'}],Tags=['ours'],LockedFields=['Overview'])
     print('change',n,call(m['base'],'POST',f'/Items/{i}',x,Authorization=m['auth'])[0],'picture',raw('POST',f'/Items/{i}/Images/Primary',base64.b64encode(png(200,30,90)),'image/png')[0])
-time.sleep(10); idle(); WAS={n:shown(ids[n]) for n in WAYS}; ON={n:files(n) for n in WAYS}
+time.sleep(10); idle(); sh('sudo','chmod','-R','a+rwX',str(DATA)); WAS={n:shown(ids[n]) for n in WAYS}; ON={n:files(n) for n in WAYS}
 print('WAS',WAS['Chernobyl']); print('FILES',list(ON['Chernobyl']))
 def has(i): return tuple(len(call(m['base'],'GET',f'/Shows/{i}/{k}',Authorization=m['auth'])[1].get('Items',[])) for k in('Seasons','Episodes'))
 for n,way in WAYS.items():
     i=ids[n]; before=has(i); r=call(m['base'],'POST',f'/Items/{i}/Refresh{way}',Authorization=m['auth'])[0]; t=time.time()
     while time.time()-t<40 and has(i)!=(1,2): time.sleep(1)
-    took=time.time()-t; time.sleep(30); now=shown(i); on=files(n); gone=[f for f in ON[n] if f not in on]; new=[f for f in on if f not in ON[n]]; other=[f for f in on if f in ON[n] and on[f][0]!=ON[n][f][0]]; touched=[f for f in on if f in ON[n] and on[f][0]==ON[n][f][0] and on[f][1]!=ON[n][f][1]]
+    took=time.time()-t; time.sleep(30); sh('sudo','chmod','-R','a+rX',str(DATA)); now=shown(i); on=files(n); gone=[f for f in ON[n] if f not in on]; new=[f for f in on if f not in ON[n]]; other=[f for f in on if f in ON[n] and on[f][0]!=ON[n][f][0]]; touched=[f for f in on if f in ON[n] and on[f][0]==ON[n][f][0] and on[f][1]!=ON[n][f][1]]
     print('ASKED',n,way or '(nothing said)',r,'| season, episodes',before,'->',has(i),'after %.0f s'%took,'| DETAILS','kept' if now==WAS[n] else 'CHANGED '+str({k:(WAS[n][k],now[k]) for k in now if now[k]!=WAS[n][k]}),'| FILES','kept' if on==ON[n] else f'new {new} gone {gone} changed {other} written again {touched}',flush=True)
-quiet={n:(shown(ids[n]),files(n)) for n in WAYS}; print('look',look()); time.sleep(3); idle(); time.sleep(20)
+quiet={n:(shown(ids[n]),files(n)) for n in WAYS}; print('look',look()); time.sleep(3); idle(); time.sleep(20); sh('sudo','chmod','-R','a+rX',str(DATA))
 for n in WAYS: print('A WHOLE LOOK, for comparison',n,'details','kept' if shown(ids[n])==quiet[n][0] else 'changed','files',[f for f in files(n) if files(n)[f]!=quiet[n][1].get(f)])
 print('NAMING',[(x.get('SeriesName'),bool(x.get('SeriesId'))) for x in call(m['base'],'GET','/Items?Recursive=true&IncludeItemTypes=Episode&SortBy=DateCreated&SortOrder=Descending&Limit=4',Authorization=m['auth'])[1].get('Items',[])])
