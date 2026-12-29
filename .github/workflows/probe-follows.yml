@@ -1,0 +1,39 @@
+name: probe-follows
+on:
+  push:
+    branches: [probe/follow-arrivals]
+permissions:
+  contents: read
+concurrency:
+  group: probe-follows
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --all --check
+      - if: "!cancelled()"
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - if: "!cancelled()"
+        run: cargo test --locked --no-fail-fast
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [jellyfin, emby]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo build --release --locked --bin seerr-adapter
+      - run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null
+      - run: |
+          echo "SONARR_IMAGE=lscr.io/linuxserver/sonarr@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc" >> "$GITHUB_ENV"
+          python3 -c "import sys; sys.path.insert(0,'probe'); import lab; print(lab.EMBY, lab.JF, lab.SEERR, sep='\n')" | xargs -n1 docker pull -q
+      - run: python3 -u probe/follows.py ${{ matrix.kind }}
