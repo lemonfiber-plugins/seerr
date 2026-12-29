@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 
-use lemonfiber_adapter_kit::shared::{Shared, SharedName};
+use lemonfiber_adapter_kit::shared::{Shared, SharedName, Unshared};
 use lemonfiber_ports::service::Failure;
 use serde_json::value::RawValue;
 
@@ -50,14 +50,10 @@ pub(super) async fn ended(seerr: &Seerr, directory: &Path) -> Result<(), Failure
     if seerr.still_there().await {
         return Err(seerr.endpoint.refused(STILL_ANSWERS));
     }
-    let not_reached =
-        |why: &dyn std::fmt::Display| seerr.endpoint.refused(&format!("{NOT_REACHED}: {why}"));
-    let name = SharedName::new(SETTINGS).map_err(|why| not_reached(&why))?;
-    let shared = Shared::at(directory);
-    let held = shared
-        .read(&name)
+    let not_reached = |why: Unshared| seerr.endpoint.refused(&format!("{NOT_REACHED}: {why}"));
+    let held = read(directory)
         .await
-        .map_err(|why| not_reached(&why))?
+        .map_err(not_reached)?
         .and_then(|held| String::from_utf8(held).ok())
         .ok_or_else(|| seerr.endpoint.refused(NOT_ITS_SETTINGS))?;
     let without =
@@ -66,10 +62,20 @@ pub(super) async fn ended(seerr: &Seerr, directory: &Path) -> Result<(), Failure
     if without == held {
         return Ok(());
     }
-    shared
-        .write(&name, without.into_bytes(), mode)
-        .await
-        .map_err(|why| not_reached(&why))
+    written(directory, without, mode).await.map_err(not_reached)
+}
+
+/// What the settings in `directory` hold, where any are there.
+async fn read(directory: &Path) -> Result<Option<Vec<u8>>, Unshared> {
+    let name = SharedName::new(SETTINGS)?;
+    Shared::at(directory).read(&name).await
+}
+
+/// `settings` written whole in `directory` under `mode`, in place of those there.
+async fn written(directory: &Path, settings: String, mode: u32) -> Result<(), Unshared> {
+    let name = SharedName::new(SETTINGS)?;
+    let contents = settings.into_bytes();
+    Shared::at(directory).write(&name, contents, mode).await
 }
 
 /// `settings` with the secret in them emptied and every other byte as it stands, or nothing
