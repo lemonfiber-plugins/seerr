@@ -161,10 +161,8 @@ impl Http for Keeping {
             .trim_start_matches("http://seerr:5055/api/v1")
             .to_owned();
         let gone = || Unreachable {
-            url: request.url.clone(),
-            reason: "the connection was cut".to_owned(),
-            attempts: 1,
             connected: true,
+            ..Unreachable::once(&request.url, "the connection was cut")
         };
         if self.made.load(Ordering::Relaxed) >= self.writes {
             return Err(gone());
