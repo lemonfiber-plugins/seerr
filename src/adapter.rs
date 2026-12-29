@@ -20,15 +20,19 @@ pub const SHARED: &str = "/seerr";
 /// The upstream this adapter fronts, as its project names itself.
 pub const UPSTREAM: &str = "Seerr";
 
+/// The minor of `request.intake` this adapter answers every operation of.
+pub const INTAKE_MINOR: u32 = 4;
+
 include!(concat!(env!("OUT_DIR"), "/fronted.rs"));
 
 /// What this adapter says it is: the contract it speaks and the release it supports.
 #[must_use]
 pub fn about() -> About {
     About {
-        speaks: vec![lemonfiber_contract::spoken(
+        speaks: vec![lemonfiber_contract::spoken_at(
             request::intake::CAPABILITY,
             request::intake::MAJOR,
+            INTAKE_MINOR,
         )],
         upstream: UPSTREAM.to_owned(),
         releases: vec![Release {

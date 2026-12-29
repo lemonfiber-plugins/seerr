@@ -15,6 +15,27 @@ fn the_pinned_core_refuses_nothing_in_the_manifest() {
     assert!(refused.is_empty(), "{refused:#?}");
 }
 
+/// The media servers the manifest says the household may sign in through are the ones the
+/// adapter signs it in through by a name and a password.
+#[test]
+fn the_manifest_names_the_media_servers_the_adapter_signs_a_household_in_through() {
+    let manifest: toml::Table = toml::from_str(include_str!("../plugin.toml")).unwrap_or_default();
+    let through: Vec<&str> = manifest
+        .get("service")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|service| service.get("signs_in_through"))
+        .filter_map(toml::Value::as_array)
+        .flatten()
+        .filter_map(toml::Value::as_str)
+        .collect();
+    assert_eq!(
+        through,
+        [seerr_adapter::seerr::JELLYFIN, seerr_adapter::seerr::EMBY]
+    );
+}
+
 fn hosts_of(table: &toml::Table) -> Vec<String> {
     table
         .get("hosts")
