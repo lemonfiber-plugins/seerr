@@ -39,6 +39,7 @@ mod signing;
 mod targets;
 
 use members::{approves_own, MemberResource, MEMBERS, NOT_FOUND};
+use moving::Due;
 pub use plex::PLEX;
 use records::{RequestPage, RequestRecord, REQUEST_PAGE};
 use signing::{offered, signing, Signing};
@@ -56,6 +57,9 @@ const ACTING_AS: &str = "X-API-User";
 const CONTENT_TYPE: &str = "Content-Type";
 
 const STATUS: &str = "/status";
+
+/// What Seerr says of itself to anybody.
+const PUBLIC: &str = "/settings/public";
 
 /// The account Seerr answers a call as.
 const OWN_ACCOUNT: &str = "/auth/me";
@@ -295,9 +299,14 @@ impl Seerr {
 
     /// The request for Seerr's status.
     fn asking_status(&self) -> Request {
+        self.unkeyed(STATUS)
+    }
+
+    /// The request for what Seerr serves at `path` without a key.
+    fn unkeyed(&self, path: &str) -> Request {
         Request {
             method: Method::Get,
-            url: self.endpoint.url(&format!("{API}{STATUS}")),
+            url: self.endpoint.url(&format!("{API}{path}")),
             headers: Vec::new(),
             body: None,
             pinned: None,
@@ -370,17 +379,19 @@ impl Seerr {
     }
 
     async fn public_settings(&self) -> Result<PublicSettings, Failure> {
-        let response = self.send(Method::Get, "/settings/public", None).await?;
+        let response = self.send(Method::Get, PUBLIC, None).await?;
         self.endpoint
             .decode(&response, "the public settings could not be read")
     }
 
-    async fn holds(&self, server: &Reached<'_>) -> Result<bool, Failure> {
+    async fn held_server(&self) -> Result<HeldServer, Failure> {
         let response = self.send(Method::Get, HELD_SERVER, None).await?;
-        let held: HeldServer = self
-            .endpoint
-            .decode(&response, "the media server Seerr holds could not be read")?;
-        Ok(held.is(server))
+        self.endpoint
+            .decode(&response, "the media server Seerr holds could not be read")
+    }
+
+    async fn holds(&self, server: &Reached<'_>) -> Result<bool, Failure> {
+        Ok(self.held_server().await?.is(server))
     }
 
     fn reached<'a>(&self, server_url: &'a str) -> Result<Reached<'a>, Failure> {
@@ -455,6 +466,31 @@ impl Requests for Seerr {
             Signing::Plex(Some(token)) => plex::signed_in(self, token).await,
             Signing::Plex(None) => Err(self.endpoint.refused(plex::OWNER_SIGNS_IN)),
         }
+    }
+
+    async fn owner_due(&self, source: &IdentitySource) -> Result<bool, Failure> {
+        let Some(server) = signing::server(source)? else {
+            return Ok(false);
+        };
+        if moving::damaged(self).await {
+            return Ok(true);
+        }
+        self.mended().await?;
+        let answered = self.send(Method::Get, OWN_ACCOUNT, None).await?;
+        match self.endpoint.expect_success(&answered) {
+            Ok(()) => {}
+            Err(Failure::Unauthorised { .. }) => return Ok(true),
+            Err(failure) => return Err(failure),
+        }
+        match moving::due(self, source, server, &answered).await? {
+            Due::SignIn => Ok(true),
+            Due::Nothing | Due::Number | Due::Refused(_) => Ok(false),
+            Due::Untold(failure) => Err(failure),
+        }
+    }
+
+    async fn owned(&self) -> Result<bool, Failure> {
+        signing::owned(self).await
     }
 
     async fn configure_identity(&self, source: &IdentitySource) -> Result<(), Failure> {

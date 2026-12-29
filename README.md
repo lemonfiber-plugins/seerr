@@ -23,8 +23,9 @@ The adapter shares Seerr's own configuration directory and writes two things the
 While Seerr stands stopped, it empties the secret Seerr signs its sessions with in
 `settings.json`, which signs everybody out. Every other byte of that file stays.
 While `seerr:anime_list` is off, it keeps an `anime-list.xml` there that names
-nothing, so Seerr looks through its libraries without fetching that list, and it
-takes its own away once the setting is on.
+nothing, or dates the one that is there far ahead, so Seerr looks through its
+libraries without fetching that list. Once the setting is on, it takes its own away
+and that date off another.
 On every seed the adapter has Seerr look in each library of films and series it has
 not seen there before, and scan the curators lemonfiber handed it. A library somebody
 switched off in Seerr stays off.

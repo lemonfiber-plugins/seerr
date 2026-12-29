@@ -209,3 +209,156 @@ async fn an_owner_of_no_media_server_is_left_and_one_on_plex_is_refused_by_name(
     ));
     assert!(written(&plex).is_empty());
 }
+
+/// `source` as it is asked about, carrying no credential.
+fn unnamed(source: IdentitySource) -> IdentitySource {
+    IdentitySource {
+        credential: None,
+        ..source
+    }
+}
+
+/// **An owner the media server does not hold is due a sign-in, and nobody else is.** Asking
+/// writes nothing and signs nobody in.
+#[tokio::test]
+async fn whether_the_owner_has_yet_to_sign_in_is_told_and_nothing_is_written() {
+    let own = r#"{"id":1,"permissions":2,"jellyfinUserId":null,"userType":2}"#;
+    let on_plex = r#"{"initialized":true,"mediaServerType":1}"#;
+    for (owner, public, accounts, due) in [
+        (AT_JELLYFIN, JELLYFIN, EMBYS, true),
+        (AT_JELLYFIN, EMBY, EMBYS, true),
+        (AT_EMBY, EMBY, EMBYS, false),
+        (AT_EMBY, JELLYFIN, EMBYS, false),
+        (own, JELLYFIN, EMBYS, false),
+        (AT_JELLYFIN, on_plex, EMBYS, false),
+    ] {
+        let http = holding(
+            owner,
+            public,
+            Answer::reply(200, accounts),
+            Answer::reply(200, "{}"),
+        );
+        let told = seerr(&http).owner_due(&unnamed(emby(ROUTE))).await;
+        assert_eq!(told.ok(), Some(due), "{owner} {public}");
+        assert!(written(&http).is_empty());
+    }
+}
+
+/// Where Seerr cannot read whom the media server holds, it is refused rather than guessed,
+/// whichever media server it takes the household's for.
+#[tokio::test]
+async fn an_owner_whose_account_cannot_be_looked_up_is_not_said_to_have_signed_in() {
+    for public in [EMBY, JELLYFIN] {
+        for unsaid in [Answer::reply(502, ""), Answer::reply(200, "[]")] {
+            let http = holding(AT_EMBY, public, unsaid, Answer::reply(200, "{}"));
+            assert!(seerr(&http).owner_due(&unnamed(emby(ROUTE))).await.is_err());
+            assert!(written(&http).is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_seerr_without_an_owner_is_due_one_and_one_that_does_not_answer_is_not_guessed_at() {
+    let (fresh, http) = scripted(vec![(403, "")]);
+    assert_eq!(
+        fresh.owner_due(&unnamed(emby(ROUTE))).await.ok(),
+        Some(true)
+    );
+    assert!(written(&http).is_empty());
+
+    let (quiet, _) = scripted(vec![(500, "")]);
+    assert!(quiet.owner_due(&unnamed(emby(ROUTE))).await.is_err());
+
+    let (asked, http) = scripted(Vec::new());
+    let elsewhere = |protocol: &str| IdentitySource {
+        protocol: Protocol(protocol.to_owned()),
+        ..unnamed(emby(ROUTE))
+    };
+    assert_eq!(asked.owner_due(&elsewhere("plex")).await.ok(), Some(false));
+    assert!(matches!(
+        asked.owner_due(&elsewhere("kodi")).await,
+        Err(Failure::Unsupported { .. })
+    ));
+    assert!(http.requests().is_empty());
+}
+
+/// **Handed no password, Seerr is put right as far as that goes**: the number is written, an
+/// owner on Plex is refused by name, and one due a sign-in is refused with nothing sent.
+#[tokio::test]
+async fn an_owner_is_held_to_the_media_server_without_a_password_as_far_as_that_goes() {
+    let numbering = holding(
+        AT_EMBY,
+        JELLYFIN,
+        Answer::reply(200, EMBYS),
+        Answer::reply(500, ""),
+    );
+    assert!(seerr(&numbering)
+        .establish(&unnamed(emby(ROUTE)))
+        .await
+        .is_ok());
+    assert_eq!(written(&numbering), [numbered(3)]);
+
+    for (public, why) in [
+        (r#"{"initialized":true,"mediaServerType":1}"#, "Plex"),
+        (JELLYFIN, "no name and password was handed over"),
+    ] {
+        let http = holding(
+            AT_JELLYFIN,
+            public,
+            Answer::reply(200, EMBYS),
+            Answer::reply(200, "{}"),
+        );
+        assert!(matches!(
+            seerr(&http).establish(&unnamed(emby(ROUTE))).await,
+            Err(Failure::Refused { detail, .. }) if detail.contains(why)
+        ));
+        assert!(written(&http).is_empty(), "{why}");
+    }
+}
+
+/// **An owner who is not due a sign-in is signed in nowhere**, though Seerr is held to the
+/// media server without a credential.
+#[tokio::test]
+async fn an_owner_not_due_a_sign_in_is_signed_in_nowhere() {
+    let http = holding(
+        AT_EMBY,
+        EMBY,
+        Answer::reply(200, EMBYS),
+        Answer::reply(200, "{}"),
+    );
+    let seerr = seerr(&http);
+    let source = unnamed(emby(ROUTE));
+    assert_eq!(seerr.owner_due(&source).await.ok(), Some(false));
+    assert!(seerr.establish(&source).await.is_ok());
+    assert!(written(&http).is_empty());
+}
+
+/// **Seerr is said to have no owner only where it says so itself**: not where it refuses the
+/// key though it was set up, not while it starts, and not over an answer that leaves it out.
+#[tokio::test]
+async fn seerr_has_no_owner_only_where_it_says_so_itself() {
+    let fresh = r#"{"initialized":false,"mediaServerType":4}"#;
+    for (answers, owned, asked) in [
+        (vec![(200, fresh), (403, "")], Some(false), 2),
+        (vec![(200, fresh), (200, AT_JELLYFIN)], Some(true), 2),
+        (vec![(200, JELLYFIN)], Some(true), 1),
+        (vec![(503, "")], None, 1),
+        (vec![(200, "starting")], None, 1),
+        (vec![(200, r#"{"mediaServerType":4}"#)], None, 1),
+        (vec![(403, "")], None, 1),
+        (vec![(200, fresh), (503, "")], None, 2),
+    ] {
+        let said = format!("{answers:?}");
+        let (seerr, http) = scripted(answers);
+        assert_eq!(seerr.owned().await.ok(), owned, "{said}");
+        let requests = http.requests();
+        assert_eq!(requests.len(), asked, "{said}");
+        assert!(
+            requests
+                .first()
+                .is_some_and(|first| first.headers.is_empty()
+                    && first.url.ends_with("/api/v1/settings/public")),
+            "{said}"
+        );
+    }
+}
