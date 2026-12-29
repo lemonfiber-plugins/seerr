@@ -9,7 +9,9 @@ use async_trait::async_trait;
 use lemonfiber_fixtures::scratch::Scratch;
 use lemonfiber_fixtures::support::FixedRandom;
 use lemonfiber_ports::http::{Http, Method, Request, Response, Unreachable};
-use lemonfiber_ports::service::{Endpoint, Failure, IdentitySource, Protocol, Requests};
+use lemonfiber_ports::service::{
+    Credential, Endpoint, Failure, IdentitySource, Protocol, Requests,
+};
 use serde_json::{json, Value};
 
 use super::super::Seerr;
@@ -348,9 +350,14 @@ async fn nobody_is_signed_in_and_nothing_is_said_settled_at_another_address_than
 
         let refused = adapter(&http, kept.path()).establish(&emby()).await;
 
+        let said = if held.host.is_empty() {
+            "reaches no media server"
+        } else {
+            "reaches another media server"
+        };
         assert!(
             matches!(&refused, Err(Failure::Refused { detail, .. })
-                if detail.contains("another media server") && !detail.contains("evil")),
+                if detail.contains(said) && !detail.contains("evil")),
             "{refused:?}"
         );
         assert_eq!(http.now(), held);
@@ -480,4 +487,42 @@ async fn over_a_damaged_note_a_seerr_pointed_at_the_chosen_server_again_is_put_r
     assert_eq!(http.now(), Held::moved(true));
     assert_eq!(http.opened.load(Ordering::Relaxed), 0);
     assert!(!noted(&kept));
+}
+
+#[tokio::test]
+async fn over_a_damaged_note_a_key_moves_nobody_and_seerr_stays_as_it_is() {
+    let kept = scratch();
+    assert!(std::fs::write(kept.path().join("moving.json"), "{").is_ok());
+    let http = Keeping::of(Held::pointed(false), NEVER);
+    let keyed = IdentitySource {
+        credential: Some(Credential::ApiKey("a-gate-token".to_owned())),
+        ..emby()
+    };
+
+    let moved = adapter(&http, kept.path()).establish(&keyed).await;
+
+    assert!(
+        matches!(&moved, Err(Failure::Refused { detail, .. })
+            if detail.contains("`lemonfiber seed`")),
+        "{moved:?}"
+    );
+    assert_eq!(http.now(), Held::pointed(false));
+    assert!(noted(&kept));
+}
+
+#[tokio::test]
+async fn a_note_that_cannot_be_opened_is_not_taken_for_a_damaged_one() {
+    let kept = scratch();
+    assert!(std::fs::create_dir(kept.path().join("moving.json")).is_ok());
+    let http = Keeping::of(Held::pointed(true), NEVER);
+    let seerr = adapter(&http, kept.path());
+
+    for told in [seerr.mended().await, seerr.establish(&emby()).await] {
+        assert!(
+            matches!(&told, Err(Failure::Refused { detail, .. })
+                if detail.contains("could not be kept or read") && !detail.contains("seed")),
+            "{told:?}"
+        );
+    }
+    assert_eq!(http.now(), Held::pointed(true));
 }
