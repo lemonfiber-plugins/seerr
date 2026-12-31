@@ -79,7 +79,7 @@ fn the_adapter_says_it_speaks_each_contract_exactly_as_the_manifest_names_it() {
         lemonfiber_plugin::conformance::unsaid(
             &root(),
             "seerr-adapter",
-            &seerr_adapter::adapter::about().speaks
+            &seerr_adapter::adapter::about()
         ),
         Vec::<String>::new()
     );

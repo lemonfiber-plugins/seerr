@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
+use lemonfiber_adapter_kit::testing::unborne;
 use lemonfiber_contract::adapter::{about_path, ready_path, About};
 use lemonfiber_fixtures::http::{Answer, Fake};
 use lemonfiber_fixtures::support::FixedRandom;
@@ -68,6 +69,15 @@ fn it_speaks_the_request_contract_and_names_the_release_its_recordings_were_take
             .map(|release| (release.version.as_str(), release.digest.as_str()))
             .collect::<Vec<_>>(),
         [(RELEASE, DIGEST)]
+    );
+}
+
+/// **It answers every operation it says it offers, and refuses the others whatever is asked.**
+#[tokio::test]
+async fn it_answers_every_operation_it_says_it_offers_and_no_other() {
+    assert_eq!(
+        unborne(&kit(a_key(), seerr(&Fake::silent())), &[]).await,
+        Vec::<String>::new()
     );
 }
 

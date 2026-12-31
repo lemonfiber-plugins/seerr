@@ -12,21 +12,15 @@ jobs:
     name: The adapter against the kit to come
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    env:
-      CORE: f86ae5357380fc03fb8426eaa0d64190551cc74b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The kit taken
-        run: |
-          sed -i -E "s/(lemonfiber\/lemonfiber\", rev = \")[0-9a-f]{40}/\1${CORE}/" Cargo.toml
-          sed -i -E "s/[0-9a-f]{40}/${CORE}/" targets.toml
-          rustup component add clippy rustfmt
-          cargo update --workspace 2>&1 | tail -5
+      - name: The tools
+        run: rustup component add clippy rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Format and lints
-        run: cargo fmt --check && cargo clippy --all-targets --keep-going -- -D warnings
+        run: cargo fmt --check && cargo clippy --all-targets --locked --keep-going -- -D warnings
       - name: Every test
         if: always()
-        run: cargo test --no-fail-fast 2>&1 | tail -150
+        run: cargo test --locked --no-fail-fast 2>&1 | tail -150
