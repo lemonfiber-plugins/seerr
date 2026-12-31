@@ -98,6 +98,51 @@ upstream    = { api_key = { secret = "upstream-key" } }
 [service.env]
 SEERR_ANIME_LIST = { setting = "seerr:anime_list", default = "off" }
 
+[service.offers."request.intake@1"]
+operations = [
+  "add_fulfilment_target",
+  "answers",
+  "approval_first",
+  "approves_own",
+  "ask",
+  "asking",
+  "configure_identity",
+  "decide",
+  "detail",
+  "end_sessions",
+  "establish",
+  "follow_arrivals",
+  "fulfilment_target_filing",
+  "fulfilment_targets",
+  "hold_requests",
+  "initialized",
+  "left",
+  "link_media_server",
+  "link_members",
+  "may_ask",
+  "media_server_link",
+  "member_for",
+  "minted_as",
+  "move_fulfilment_target",
+  "owned",
+  "owner_due",
+  "reachable",
+  "refile_fulfilment_target",
+  "release_requests",
+  "remove_member",
+  "requesting",
+  "requests",
+  "route_out",
+  "search",
+  "set_asking",
+  "set_notices",
+  "set_quota",
+  "set_route_out",
+  "tell",
+  "telling",
+  "test_fulfilment_target",
+]
+
 [[secret]]
 id     = "upstream-key"
 of     = "seerr"
