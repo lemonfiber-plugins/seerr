@@ -129,7 +129,12 @@ jobs:
           check("the machine is set up", code == 0 or "is on offer" in text, text)
           code, said, text = run(*answered("up", "library"))
           check("the library starts", code == 0, text)
+          run("seed"); time.sleep(20)
           code, said, text = run("seed")
+          print("  what the seed says of it:")
+          for w in (w for many in under(said, "wirings") for w in many if isinstance(w, dict)):
+              if re.search("seerr|request service|way out", json.dumps(w), re.I): print("   ", json.dumps(w)[:420])
+          print(text[-1500:] if code else "")
           seerr, egress = (one("seerr").split() or [""])[0], one("seerr-egress").split()
           check("Seerr runs, and its egress beside it", bool(seerr) and bool(egress), docker("ps", "-a"))
           if not seerr: sys.exit(1)
@@ -139,6 +144,7 @@ jobs:
           kept = json.loads(subprocess.run(["sudo", "cat", at], capture_output=True, text=True).stdout or "{}")
           print("  the proxy it holds:", {k: v for k, v in kept.get("network", {}).get("proxy", {}).items() if k in ("enabled", "hostname", "port", "bypassFilter")}, "looks for a release:", kept.get("main", {}).get("versionCheck"))
           check("its own settings name its egress", kept.get("network", {}).get("proxy", {}).get("enabled") is True)
+          print("  what it runs:", held["Config"]["Image"][-40:], held["Path"], held["Args"], sorted(e for e in held["Config"]["Env"] if "NPM" in e.upper() or "COREPACK" in e))
           print("=== it starts again behind its egress", flush=True)
           with Seen("starts") as seen:
               began = time.time()
