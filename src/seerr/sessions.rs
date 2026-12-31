@@ -12,7 +12,7 @@ use lemonfiber_adapter_kit::shared::{Shared, SharedName, Unshared};
 use lemonfiber_ports::service::Failure;
 use serde_json::value::RawValue;
 
-use super::{cause, Seerr};
+use super::Seerr;
 
 /// The file Seerr keeps what it is set to in.
 const SETTINGS: &str = "settings.json";
@@ -50,11 +50,7 @@ pub(super) async fn ended(seerr: &Seerr, directory: &Path) -> Result<(), Failure
     if seerr.still_there().await {
         return Err(seerr.endpoint.refused_itself(STILL_ANSWERS));
     }
-    let not_reached = |why: Unshared| {
-        seerr
-            .endpoint
-            .refused_in_parts(&[NOT_REACHED, ": ", cause(&why)])
-    };
+    let not_reached = |why: Unshared| seerr.unkept(NOT_REACHED, SETTINGS, &why);
     let held = read(directory)
         .await
         .map_err(not_reached)?
