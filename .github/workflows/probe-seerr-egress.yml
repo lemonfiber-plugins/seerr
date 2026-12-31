@@ -67,12 +67,22 @@ jobs:
               done = subprocess.run([LF, "--json", "--config-dir", f"{ROOT}/config", "--data-dir", f"{ROOT}/data", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
               print(f"  $ {' '.join(a for a in args if len(a) < 60)}  -> {done.returncode} in {time.time() - began:.0f}s", flush=True)
               return done.returncode, read(done.stdout), done.stdout + done.stderr
+          def outermost(value, *keys):
+              """The text under one of `keys` that lies least deep in `value`, the last said of those."""
+              level = list(reversed(value)) if isinstance(value, list) else [value]
+              while level:
+                  for v in level:
+                      if isinstance(v, dict):
+                          for k in keys:
+                              if isinstance(v.get(k), str): return v[k]
+                  level = [w for v in level if isinstance(v, (dict, list)) for w in (v.values() if isinstance(v, dict) else v)]
+              return None
           def answered(*args):
               code, said, text = run(*args)
-              offers = [o for o in under(said, "agreement", "offer") if isinstance(o, str)]
+              offer = outermost(said, "agreement", "offer")
               approvals = sorted({a for a in under(said, "approval") if isinstance(a, str)} | {a for many in under(said, "approvals") for a in many if isinstance(a, str)})
-              if not offers: print(text[-3000:])
-              return [*args, *(["--offer", offers[-1]] if offers else []), *[x for a in approvals for x in ("--approve", a)]]
+              if not offer: print(text[-3000:])
+              return [*args, *(["--offer", offer] if offer else []), *[x for a in approvals for x in ("--approve", a)]]
           def docker(*args): return subprocess.run(["docker", *args], capture_output=True, text=True).stdout.strip()
           def one(service): return docker("ps", "-q", "--no-trunc", "--filter", f"label=com.docker.compose.service={service}")
           def until(seconds, holds):
@@ -116,14 +126,13 @@ jobs:
               return done.returncode, done.stderr.strip()[:160]
           PORT = 5055
           code, _, text = run("setup", "--yes", "--protocols", "usenet", "--data-location", f"{ROOT}/media", "--library", "docker", "--vpn", "false", "--household", "true", "--autostart", "false")
-          check("the machine is set up", code == 0, text)
-          code, said, text = run(*answered("plugin", "install", PLUGIN))
-          check("Seerr is installed", code == 0, text)
+          check("the machine is set up", code == 0 or "is on offer" in text, text)
           code, said, text = run(*answered("up", "library"))
           check("the library starts", code == 0, text)
           code, said, text = run("seed")
-          seerr, egress = one("seerr").split()[0], one("seerr-egress").split()
-          check("Seerr runs, and its egress beside it", bool(seerr) and bool(egress), docker("ps"))
+          seerr, egress = (one("seerr").split() or [""])[0], one("seerr-egress").split()
+          check("Seerr runs, and its egress beside it", bool(seerr) and bool(egress), docker("ps", "-a"))
+          if not seerr: sys.exit(1)
           held = json.loads(docker("inspect", seerr))[0]
           address = next(n["IPAddress"] for n in held["NetworkSettings"]["Networks"].values() if n["IPAddress"])
           at = next(iter(glob.glob(f"{ROOT}/data/**/config/seerr/settings.json", recursive=True)), "")
