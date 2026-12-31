@@ -10,7 +10,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use lemonfiber_adapter_kit::credential::Holding;
 use lemonfiber_adapter_kit::endpoint::Endpoint;
-use lemonfiber_adapter_kit::guarding::own;
+use lemonfiber_adapter_kit::guarding::{own, Part};
 use lemonfiber_adapter_kit::shared::Unshared;
 use lemonfiber_ports::http::{Http, Method, Request, Response, JSON};
 use lemonfiber_ports::media::Kind;
@@ -281,6 +281,26 @@ impl Seerr {
     /// The [`Failure`] it stopped at. Its note stays, and the next call tries again.
     pub async fn mended(&self) -> Result<(), Failure> {
         moving::mended(self).await
+    }
+
+    /// A refusal of `what`, since `file` could not be written, read or taken away for `why`, or
+    /// is not in the shape the adapter writes.
+    fn unkept(
+        &self,
+        what: &'static str,
+        file: &'static str,
+        why: &(dyn std::error::Error + Send + Sync + 'static),
+    ) -> Failure {
+        if let Some(why) = why.downcast_ref::<Unshared>() {
+            let parts = [Part::Own(what), Part::Own(": "), Part::Unshared(file, why)];
+            self.endpoint.refused_saying(&parts)
+        } else if why.is::<serde_json::Error>() {
+            let shape = " is not in the shape the adapter writes";
+            self.endpoint.refused_in_parts(&[what, ": ", file, shape])
+        } else {
+            self.endpoint
+                .refused_in_parts(&[what, ": the system refused ", file])
+        }
     }
 
     /// Whether Seerr answers its status, which it serves without a key.
@@ -743,28 +763,6 @@ pub(super) fn unsupported(detail: &'static str) -> Failure {
         detail: own(detail),
         behind: None,
     }
-}
-
-/// Why a file the adapter keeps was not written or read, naming neither the file nor what is
-/// in it.
-pub(super) const fn cause(why: &Unshared) -> &'static str {
-    match why {
-        Unshared::Named(_) => "its name is not one plain file name",
-        Unshared::Linked(_) => "it is a link or not a plain file, in the adapter's own directory",
-        Unshared::Large(_) => "it is larger than the adapter reads",
-        Unshared::Failed(..) => {
-            "the system refused it: see whether the disk is full and whose the adapter's own \
-             directory is"
-        }
-    }
-}
-
-/// Said of a file the adapter keeps where nothing more is known of it.
-const NOT_REACHED: &str = "the system refused it, or it is not in the shape the adapter writes";
-
-/// Why a file the adapter keeps was not written, read or taken away, naming nothing in it.
-pub(super) fn reason(why: &(dyn std::error::Error + Send + Sync + 'static)) -> &'static str {
-    why.downcast_ref::<Unshared>().map_or(NOT_REACHED, cause)
 }
 
 #[cfg(test)]

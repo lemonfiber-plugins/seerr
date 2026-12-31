@@ -15,7 +15,7 @@ use lemonfiber_ports::service::{Arrivals, Failure, LeftOff, RegisteredTarget};
 use serde::{Deserialize, Serialize};
 
 use super::members::NOT_FOUND;
-use super::{cause, moving, plex, targets, Seerr, HELD_SERVER, NO_MEDIA_SERVER, OWNER_ONLY};
+use super::{moving, plex, targets, Seerr, HELD_SERVER, NO_MEDIA_SERVER, OWNER_ONLY};
 
 /// The file the adapter keeps which libraries it has seen in.
 const SEEN: &str = "seen-libraries.json";
@@ -256,9 +256,7 @@ async fn written(seerr: &Seerr, contents: Vec<u8>) -> Result<(), Unshared> {
 }
 
 fn unkept(seerr: &Seerr, why: &Unshared) -> Failure {
-    seerr
-        .endpoint
-        .refused_in_parts(&[NOT_KEPT, ": ", cause(why)])
+    seerr.unkept(NOT_KEPT, SEEN, why)
 }
 
 #[cfg(test)]

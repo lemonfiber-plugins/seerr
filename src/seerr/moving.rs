@@ -17,8 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::linking::{self, Held};
 use super::signing::{self, signing, Account, Server, Signing};
 use super::{
-    accounts, asking, offered, plex, reason, Seerr, MAIN_SETTINGS, NO_MEDIA_SERVER, OWNER,
-    OWNER_ONLY,
+    accounts, asking, offered, plex, Seerr, MAIN_SETTINGS, NO_MEDIA_SERVER, OWNER, OWNER_ONLY,
 };
 
 /// The file the adapter keeps what Seerr held before a move in, while one is not done.
@@ -263,7 +262,9 @@ async fn kept(
     seerr: &Seerr,
     noting: impl Future<Output = Result<(), Unnoted>> + Send,
 ) -> Result<(), Failure> {
-    noting.await.map_err(|why| unnoted(seerr, why.as_ref()))
+    noting
+        .await
+        .map_err(|why| unnoted(seerr, NOTED, why.as_ref()))
 }
 
 /// Seerr reaching the media server it held `before` where it reaches none now, and taking the
@@ -348,7 +349,7 @@ pub(super) async fn told(seerr: &Seerr, heard: &[String]) -> Result<(), Failure>
     }
     tokio::fs::remove_file(page)
         .await
-        .map_err(|why| unnoted(seerr, &why))
+        .map_err(|why| unnoted(seerr, UNTOLD, &why))
 }
 
 /// What `directory` holds of a move that was not done, where one was not.
@@ -367,10 +368,12 @@ async fn forgotten(directory: &Path) -> Result<(), Unnoted> {
     Ok(tokio::fs::remove_file(directory.join(NOTED)).await?)
 }
 
-fn unnoted(seerr: &Seerr, why: &(dyn std::error::Error + Send + Sync + 'static)) -> Failure {
-    seerr
-        .endpoint
-        .refused_in_parts(&[NOT_NOTED, ": ", reason(why)])
+fn unnoted(
+    seerr: &Seerr,
+    file: &'static str,
+    why: &(dyn std::error::Error + Send + Sync + 'static),
+) -> Failure {
+    seerr.unkept(NOT_NOTED, file, why)
 }
 
 /// Why the note of a move cut off could not be read.
@@ -378,6 +381,6 @@ fn unread(seerr: &Seerr, why: &Unnoted) -> Failure {
     if why.is::<serde_json::Error>() {
         seerr.endpoint.refused_itself(DAMAGED)
     } else {
-        unnoted(seerr, why.as_ref())
+        unnoted(seerr, NOTED, why.as_ref())
     }
 }

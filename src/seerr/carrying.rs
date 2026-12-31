@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 
+use lemonfiber_adapter_kit::guarding::Part;
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::service::Failure;
 use serde::Deserialize;
@@ -169,22 +170,34 @@ async fn handed_on(seerr: &Seerr, id: &str, from: &MemberResource) -> Result<(),
     if stayed.is_empty() {
         return Ok(());
     }
-    Err(seerr.endpoint.refused_itself(
+    let mut parts = vec![Part::Own(
         "what a member had asked for did not all come along, and stays with the account they \
-         left",
-    ))
+         left: request ",
+    )];
+    for (at, request) in stayed.into_iter().enumerate() {
+        if at > 0 {
+            parts.push(Part::Own(", "));
+        }
+        parts.push(Part::Number(request));
+    }
+    Err(seerr.endpoint.refused_saying(&parts))
 }
 
 /// Every request of the account `from` nobody has decided, asked by the account `to` instead,
 /// and the numbers of those Seerr refused to move. One that did not reach Seerr fails the
 /// whole, once the rest have gone.
-async fn every_one_taken_over(seerr: &Seerr, from: i64, to: i64) -> Result<Vec<String>, Failure> {
+async fn every_one_taken_over(seerr: &Seerr, from: i64, to: i64) -> Result<Vec<u64>, Failure> {
     let mut stayed = Vec::new();
     let mut outcome = Ok(());
     for request in waiting(seerr, from).await? {
         match taken_over(seerr, &request, to).await {
             Err(Failure::Refused { .. } | Failure::Unauthorised { .. }) => {
-                stayed.push(request.get("id").map(Value::to_string).unwrap_or_default());
+                stayed.push(
+                    request
+                        .get("id")
+                        .and_then(Value::as_u64)
+                        .unwrap_or_default(),
+                );
             }
             moved => outcome = outcome.and(moved),
         }

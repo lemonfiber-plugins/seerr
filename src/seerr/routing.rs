@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{a_host, reason, taken_apart, Seerr, MAIN_SETTINGS};
+use super::{a_host, taken_apart, Seerr, MAIN_SETTINGS};
 
 /// Where Seerr's network settings, its proxy among them, are read and written.
 const NETWORK: &str = "/settings/network";
@@ -246,14 +246,14 @@ type Unkept = Box<dyn std::error::Error + Send + Sync>;
 async fn kept(seerr: &Seerr) -> Result<Kept, Failure> {
     held(&seerr.kept)
         .await
-        .map_err(|why| unkept(seerr, why.as_ref()))
+        .map_err(|why| seerr.unkept(UNKEPT, KEPT, why.as_ref()))
 }
 
 /// `kept` written as what the adapter keeps of the route, readable by its owner alone.
 async fn keep(seerr: &Seerr, kept: &Kept) -> Result<(), Failure> {
     holding(&seerr.kept, kept)
         .await
-        .map_err(|why| unkept(seerr, why.as_ref()))
+        .map_err(|why| seerr.unkept(UNKEPT, KEPT, why.as_ref()))
 }
 
 /// What `directory` holds of the route, or nothing kept yet.
@@ -272,13 +272,6 @@ async fn holding(directory: &Path, kept: &Kept) -> Result<(), Unkept> {
     Ok(Shared::at(directory)
         .write(&name, contents, OWNER_ONLY)
         .await?)
-}
-
-/// The refusal for the hosts the proxy carries Seerr to, kept or read, failing for `why`.
-fn unkept(seerr: &Seerr, why: &(dyn std::error::Error + Send + Sync + 'static)) -> Failure {
-    seerr
-        .endpoint
-        .refused_in_parts(&[UNKEPT, ": ", reason(why)])
 }
 
 #[cfg(test)]
