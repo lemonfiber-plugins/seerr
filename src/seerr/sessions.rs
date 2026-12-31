@@ -12,7 +12,7 @@ use lemonfiber_adapter_kit::shared::{Shared, SharedName, Unshared};
 use lemonfiber_ports::service::Failure;
 use serde_json::value::RawValue;
 
-use super::Seerr;
+use super::{cause, Seerr};
 
 /// The file Seerr keeps what it is set to in.
 const SETTINGS: &str = "settings.json";
@@ -48,17 +48,21 @@ const NOT_REACHED: &str = "Seerr's settings could not be read or written, so nob
 /// Every session ended, in the settings `directory` holds.
 pub(super) async fn ended(seerr: &Seerr, directory: &Path) -> Result<(), Failure> {
     if seerr.still_there().await {
-        return Err(seerr.endpoint.refused(STILL_ANSWERS));
+        return Err(seerr.endpoint.refused_itself(STILL_ANSWERS));
     }
-    let not_reached = |why: Unshared| seerr.endpoint.refused(&format!("{NOT_REACHED}: {why}"));
+    let not_reached = |why: Unshared| {
+        seerr
+            .endpoint
+            .refused_in_parts(&[NOT_REACHED, ": ", cause(&why)])
+    };
     let held = read(directory)
         .await
         .map_err(not_reached)?
         .and_then(|held| String::from_utf8(held).ok())
-        .ok_or_else(|| seerr.endpoint.refused(NOT_ITS_SETTINGS))?;
+        .ok_or_else(|| seerr.endpoint.refused_itself(NOT_ITS_SETTINGS))?;
     let without =
-        without_a_secret(&held).ok_or_else(|| seerr.endpoint.refused(NOT_ITS_SETTINGS))?;
-    let mode = mode(directory).ok_or_else(|| seerr.endpoint.refused(NOT_AS_WRITTEN))?;
+        without_a_secret(&held).ok_or_else(|| seerr.endpoint.refused_itself(NOT_ITS_SETTINGS))?;
+    let mode = mode(directory).ok_or_else(|| seerr.endpoint.refused_itself(NOT_AS_WRITTEN))?;
     if without == held {
         return Ok(());
     }

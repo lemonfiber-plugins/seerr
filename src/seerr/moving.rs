@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use super::linking::{self, Held};
 use super::signing::{self, signing, Account, Server, Signing};
 use super::{
-    accounts, asking, offered, plex, Seerr, MAIN_SETTINGS, NO_MEDIA_SERVER, OWNER, OWNER_ONLY,
+    accounts, asking, offered, plex, reason, Seerr, MAIN_SETTINGS, NO_MEDIA_SERVER, OWNER,
+    OWNER_ONLY,
 };
 
 /// The file the adapter keeps what Seerr held before a move in, while one is not done.
@@ -147,12 +148,12 @@ pub(super) async fn owner(
     match due(seerr, source, server, answered).await? {
         Due::Nothing | Due::Untold(_) => Ok(()),
         Due::Number => numbered(seerr, server.number()).await,
-        Due::Refused(why) => Err(seerr.endpoint.refused(why)),
+        Due::Refused(why) => Err(seerr.endpoint.refused_itself(why)),
         Due::SignIn => match signing(source) {
             Ok(Signing::Named { account, .. }) => {
                 signed_in_again(seerr, server, account, None).await
             }
-            _ => Err(seerr.endpoint.refused(UNNAMED)),
+            _ => Err(seerr.endpoint.refused_itself(UNNAMED)),
         },
     }
 }
@@ -186,10 +187,10 @@ pub(super) async fn damaged(seerr: &Seerr) -> bool {
 /// out: `source` says in its place which one Seerr is on and whether it signs members in.
 pub(super) async fn anew(seerr: &Seerr, source: &IdentitySource) -> Result<(), Failure> {
     let Signing::Named { server, account } = signing(source)? else {
-        return Err(seerr.endpoint.refused(DAMAGED));
+        return Err(seerr.endpoint.refused_itself(DAMAGED));
     };
     if let Some(why) = elsewhere(seerr, source).await? {
-        return Err(seerr.endpoint.refused(why));
+        return Err(seerr.endpoint.refused_itself(why));
     }
     signed_in_again(seerr, server, account, Some(source.members_sign_in)).await
 }
@@ -262,7 +263,7 @@ async fn kept(
     seerr: &Seerr,
     noting: impl Future<Output = Result<(), Unnoted>> + Send,
 ) -> Result<(), Failure> {
-    noting.await.map_err(|why| unnoted(seerr, &why))
+    noting.await.map_err(|why| unnoted(seerr, why.as_ref()))
 }
 
 /// Seerr reaching the media server it held `before` where it reaches none now, and taking the
@@ -366,15 +367,17 @@ async fn forgotten(directory: &Path) -> Result<(), Unnoted> {
     Ok(tokio::fs::remove_file(directory.join(NOTED)).await?)
 }
 
-fn unnoted(seerr: &Seerr, why: &dyn std::fmt::Display) -> Failure {
-    seerr.endpoint.refused(&format!("{NOT_NOTED}: {why}"))
+fn unnoted(seerr: &Seerr, why: &(dyn std::error::Error + Send + Sync + 'static)) -> Failure {
+    seerr
+        .endpoint
+        .refused_in_parts(&[NOT_NOTED, ": ", reason(why)])
 }
 
 /// Why the note of a move cut off could not be read.
 fn unread(seerr: &Seerr, why: &Unnoted) -> Failure {
     if why.is::<serde_json::Error>() {
-        seerr.endpoint.refused(DAMAGED)
+        seerr.endpoint.refused_itself(DAMAGED)
     } else {
-        unnoted(seerr, why)
+        unnoted(seerr, why.as_ref())
     }
 }

@@ -139,7 +139,7 @@ async fn handed_on(seerr: &Seerr, id: &str, from: &MemberResource) -> Result<(),
     else {
         return Err(seerr
             .endpoint
-            .refused("Seerr made no account for a member it was named"));
+            .refused_itself("Seerr made no account for a member it was named"));
     };
     if to.id == OWNER || administers(to.permissions) {
         return Ok(());
@@ -169,11 +169,10 @@ async fn handed_on(seerr: &Seerr, id: &str, from: &MemberResource) -> Result<(),
     if stayed.is_empty() {
         return Ok(());
     }
-    Err(seerr.endpoint.refused(&format!(
+    Err(seerr.endpoint.refused_itself(
         "what a member had asked for did not all come along, and stays with the account they \
-         left: request {}",
-        stayed.join(", ")
-    )))
+         left",
+    ))
 }
 
 /// Every request of the account `from` nobody has decided, asked by the account `to` instead,
@@ -252,9 +251,9 @@ async fn closed(seerr: &Seerr, id: i64) -> Result<(), Failure> {
         .bytes(PASSWORD_BYTES)
         .filter(|bytes| bytes.len() == PASSWORD_BYTES)
     else {
-        return Err(seerr
-            .endpoint
-            .refused("the system gave no randomness, so an account left behind was not closed"));
+        return Err(seerr.endpoint.refused_itself(
+            "the system gave no randomness, so an account left behind was not closed",
+        ));
     };
     let password = bytes.iter().fold(String::new(), |mut password, byte| {
         let _ = write!(password, "{byte:02x}");

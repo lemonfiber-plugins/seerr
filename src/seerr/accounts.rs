@@ -28,7 +28,7 @@ pub(super) async fn there(seerr: &Seerr) -> Result<Vec<There>, Failure> {
     if there.is_empty() {
         return Err(seerr
             .endpoint
-            .refused("Seerr read no account at all on its media server"));
+            .refused_itself("Seerr read no account at all on its media server"));
     }
     Ok(there)
 }

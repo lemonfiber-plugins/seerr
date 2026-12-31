@@ -83,17 +83,13 @@ pub(super) enum Signing<'a> {
 pub(super) fn server(source: &IdentitySource) -> Result<Option<Server>, Failure> {
     match source.protocol.0.as_str() {
         PLEX => Ok(None),
-        protocol => Server::named(protocol)
-            .map(Some)
-            .ok_or_else(|| unknown(protocol)),
+        protocol => Server::named(protocol).map(Some).ok_or_else(unknown),
     }
 }
 
-/// The refusal of an identity source spoken to as `protocol`.
-fn unknown(protocol: &str) -> Failure {
-    unsupported(&format!(
-        "it signs a household in through no identity source spoken to as {protocol}"
-    ))
+/// The refusal of an identity source Seerr knows none of.
+fn unknown() -> Failure {
+    unsupported("it signs a household in through Jellyfin, Emby or Plex, and through no other")
 }
 
 /// Whether Seerr's setup was finished, as it says to anybody.
@@ -147,7 +143,7 @@ pub(super) fn signing(source: &IdentitySource) -> Result<Signing<'_>, Failure> {
         (PLEX, Some(Credential::UserPass { .. })) => Err(unsupported(
             "it signs a household in through Plex by its owner's token",
         )),
-        (other, _) => Err(unknown(other)),
+        _ => Err(unknown()),
     }
 }
 

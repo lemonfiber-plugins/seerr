@@ -86,18 +86,18 @@ pub(super) async fn configured(
     offered: bool,
 ) -> Result<(), Failure> {
     if !route.base.is_empty() {
-        return Err(seerr.endpoint.refused(NOT_A_PLEX_ADDRESS));
+        return Err(seerr.endpoint.refused_itself(NOT_A_PLEX_ADDRESS));
     }
     match (held, token) {
         (Some(NO_MEDIA_SERVER), Some(token)) => signed_in(seerr, token).await?,
-        (Some(NO_MEDIA_SERVER), None) => return Err(seerr.endpoint.refused(OWNER_SIGNS_IN)),
+        (Some(NO_MEDIA_SERVER), None) => return Err(seerr.endpoint.refused_itself(OWNER_SIGNS_IN)),
         (Some(PLEX_SERVER_TYPE), _) => {}
-        _ => return Err(seerr.endpoint.refused(HELD_ELSEWHERE)),
+        _ => return Err(seerr.endpoint.refused_itself(HELD_ELSEWHERE)),
     }
     let plex = held_plex(seerr).await?;
     let at_the_route = plex.is(route);
     if !at_the_route && !plex.ip.is_empty() {
-        return Err(seerr.endpoint.refused(HELD_ELSEWHERE));
+        return Err(seerr.endpoint.refused_itself(HELD_ELSEWHERE));
     }
     let pointing = (!at_the_route).then_some(route);
     if let (Some(PLEX_SERVER_TYPE), Some(token)) = (held, token) {
@@ -160,10 +160,10 @@ pub(super) async fn link(seerr: &Seerr) -> Result<MediaServerLink, Failure> {
 /// Point Seerr at Plex at `at`, refusing a key or a path beneath it.
 pub(super) async fn linked(seerr: &Seerr, at: &Endpoint, key: &str) -> Result<(), Failure> {
     if !key.is_empty() {
-        return Err(seerr.endpoint.refused(NO_PLEX_KEY));
+        return Err(seerr.endpoint.refused_itself(NO_PLEX_KEY));
     }
     if !at.base.is_empty() {
-        return Err(seerr.endpoint.refused(NOT_A_PLEX_ADDRESS));
+        return Err(seerr.endpoint.refused_itself(NOT_A_PLEX_ADDRESS));
     }
     written(seerr, &at.host, at.port, false).await
 }
@@ -176,7 +176,7 @@ pub(super) async fn member(
 ) -> Result<Option<MemberResource>, Failure> {
     let wanted: i64 = id
         .parse()
-        .map_err(|_| seerr.endpoint.refused(NOT_A_PLEX_ID))?;
+        .map_err(|_| seerr.endpoint.refused_itself(NOT_A_PLEX_ID))?;
     Ok(every_member(seerr, whenever)
         .await?
         .into_iter()
@@ -193,7 +193,7 @@ pub(super) async fn members_linked(seerr: &Seerr, members: &[String]) -> Result<
             a_plex_id(id)
                 .then(|| id.parse().ok())
                 .flatten()
-                .ok_or_else(|| seerr.endpoint.refused(NOT_A_PLEX_ID))
+                .ok_or_else(|| seerr.endpoint.refused_itself(NOT_A_PLEX_ID))
         })
         .collect::<Result<_, _>>()?;
     let body = serde_json::json!({ "plexIds": members }).to_string();

@@ -302,7 +302,7 @@ async fn ask(seerr: &Seerr, member: Option<&str>, wish: &Wish) -> Result<Asked, 
     ) else {
         return Err(seerr
             .endpoint
-            .refused("the title or the member is not one Seerr names"));
+            .refused_itself("the title or the member is not one Seerr names"));
     };
     let filing = Filing {
         media_type: media_type(wish.kind),
@@ -329,10 +329,10 @@ async fn ask(seerr: &Seerr, member: Option<&str>, wish: &Wish) -> Result<Asked, 
         }
     };
     if response.status == FORBIDDEN {
-        return Err(seerr.endpoint.refused(MAY_NOT_ASK));
+        return Err(seerr.endpoint.refused_itself(MAY_NOT_ASK));
     }
     if response.status == NOTHING_LEFT {
-        return Err(seerr.endpoint.refused(ALREADY_ASKED));
+        return Err(seerr.endpoint.refused_itself(ALREADY_ASKED));
     }
     let filed: Filed = seerr
         .endpoint

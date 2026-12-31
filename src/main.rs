@@ -55,8 +55,8 @@ async fn serve(settings: &Settings) -> Result<(), String> {
     let seerr = Arc::new(seerr);
     let starting = Arc::clone(&seerr);
     tokio::spawn(async move {
-        if let Err(why) = starting.mended().await {
-            eprintln!("seerr-adapter: a move of Seerr's owner is not put right yet: {why}");
+        if starting.mended().await.is_err() {
+            eprintln!("seerr-adapter: a move of Seerr's owner is not put right yet");
         }
     });
     let listener = tokio::net::TcpListener::bind(&settings.listen)

@@ -161,7 +161,7 @@ mod client {
         let http = Fake::silent();
         let refused = holding(http.clone(), Nothing).initialized().await;
         assert!(matches!(&refused, Err(Failure::Refused { detail, .. })
-            if detail == "this adapter holds no key for Seerr: upstream.json could not be read: not found"));
+            if detail == "this adapter holds no key for Seerr"));
         assert!(http.requests().is_empty());
     }
 

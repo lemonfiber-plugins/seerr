@@ -55,10 +55,14 @@ fn network(enabled: bool, filter: &str) -> Answer {
 }
 
 fn main_settings(cached: bool) -> Answer {
-    Answer::reply(
-        200,
-        json!({"cacheImages": cached, "apiKey": KEY}).to_string(),
-    )
+    fetching(cached, false)
+}
+
+/// Seerr's main settings with its artwork cache on where `cached`, and its look for a newer
+/// release on where `checking`.
+fn fetching(cached: bool, checking: bool) -> Answer {
+    let settings = json!({"cacheImages": cached, "versionCheck": checking, "apiKey": KEY});
+    Answer::reply(200, settings.to_string())
 }
 
 fn metadata(tv: &str, anime: &str) -> Answer {
@@ -245,7 +249,7 @@ async fn a_route_is_written_into_seerr_and_kept_and_read_back_as_it_was_handed()
             (
                 Method::Post,
                 "/api/v1/settings/main".to_owned(),
-                Some(json!({"cacheImages": true}))
+                Some(json!({"cacheImages": true, "versionCheck": false}))
             ),
             (Method::Get, "/api/v1/settings/metadatas".to_owned(), None),
             (
@@ -264,6 +268,36 @@ async fn a_route_is_written_into_seerr_and_kept_and_read_back_as_it_was_handed()
         &kept,
     );
     assert_eq!(reader.route_out().await.ok(), Some(route));
+}
+
+/// Seerr's look for a newer release switched on in Seerr since is answered as a host the proxy
+/// carries it to, so the route handed again switches it off; and it is on where the route
+/// carries it there.
+#[tokio::test]
+async fn the_look_for_a_newer_release_is_on_only_where_the_route_carries_it() {
+    let kept = scratch();
+    keep(&kept, &["api.themoviedb.org"]);
+    let since = vec![
+        network(true, "requests,sonarr"),
+        fetching(false, true),
+        metadata("tmdb", "tmdb"),
+    ];
+    let (seerr, _) = seerr_keeping(since, &kept);
+    assert_eq!(
+        seerr.route_out().await.ok(),
+        Some(wanted(&["api.github.com", "api.themoviedb.org"]))
+    );
+
+    for (carried, on) in [("api.themoviedb.org", false), ("api.github.com", true)] {
+        let kept = scratch();
+        let (seerr, http) = seerr_keeping(vec![taken(), taken(), metadata("tmdb", "tmdb")], &kept);
+        assert!(seerr.set_route_out(&wanted(&[carried])).await.is_ok());
+        assert_eq!(
+            asked(&http).get(1).and_then(|(_, _, body)| body.clone()),
+            Some(json!({"cacheImages": false, "versionCheck": on})),
+            "{carried}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -308,7 +342,7 @@ async fn a_route_naming_no_proxy_switches_every_fetch_off_and_keeps_the_bypassed
     );
     assert_eq!(
         sent.get(1).and_then(|(_, _, body)| body.clone()),
-        Some(json!({"cacheImages": false}))
+        Some(json!({"cacheImages": false, "versionCheck": false}))
     );
     assert_eq!(
         sent.get(3).and_then(|(_, _, body)| body.clone()),

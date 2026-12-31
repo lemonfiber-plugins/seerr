@@ -14,11 +14,20 @@ lemonfiber reaches Seerr through the adapter this repository holds, which
 speaks lemonfiber's `request.intake` contract in front of it: a Rust crate built
 on the core's adapter kit, into the image `ghcr.io/lemonfiber-plugins/seerr`,
 published from every commit on `main` and from each tag the release train cuts.
+Seerr leaves the machine only through its egress, which carries it to the hosts
+`plugin.toml` names and refuses every other. The adapter writes that proxy into Seerr's
+own settings, and switches off the artwork cache, TheTVDB and the look for a newer release
+wherever the egress does not carry Seerr to them. Seerr holds no switch for these
+fetches of its own, so the egress is what refuses them: a call to `www.google.com` each
+time Seerr starts with a proxy, to see whether that works; a look for a newer release at
+`api.github.com` where a call to its status asks for one; and the ratings a film's or a
+series' page shows, from `79frdp12pn-dsn.algolia.net` and `api.radarr.video`, which
+`seerr:ratings` opens.
 lemonfiber mints the key Seerr answers its API to, hands it to Seerr as
 `API_KEY` and to the adapter in its `upstream.json`, and to nothing else.
 Seerr starts from `config/seerr/settings.json`, which turns its version check
-off, so Seerr never asks GitHub whether a newer release is out: lemonfiber
-moves Seerr's release by its pin.
+off: lemonfiber moves Seerr's release by its pin. Where somebody switches it on in
+Seerr, the next seed switches it off again.
 The adapter shares Seerr's own configuration directory and writes two things there.
 While Seerr stands stopped, it empties the secret Seerr signs its sessions with in
 `settings.json`, which signs everybody out. Every other byte of that file stays.

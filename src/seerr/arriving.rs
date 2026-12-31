@@ -15,7 +15,7 @@ use lemonfiber_ports::service::{Arrivals, Failure, LeftOff, RegisteredTarget};
 use serde::{Deserialize, Serialize};
 
 use super::members::NOT_FOUND;
-use super::{moving, plex, targets, Seerr, HELD_SERVER, NO_MEDIA_SERVER, OWNER_ONLY};
+use super::{cause, moving, plex, targets, Seerr, HELD_SERVER, NO_MEDIA_SERVER, OWNER_ONLY};
 
 /// The file the adapter keeps which libraries it has seen in.
 const SEEN: &str = "seen-libraries.json";
@@ -165,7 +165,7 @@ async fn switched_on(
 async fn server(seerr: &Seerr) -> Result<Server, Failure> {
     match seerr.public_settings().await?.media_server_type {
         Some(plex::PLEX_SERVER_TYPE) => Ok(PLEX),
-        Some(NO_MEDIA_SERVER) | None => Err(seerr.endpoint.refused(NOWHERE)),
+        Some(NO_MEDIA_SERVER) | None => Err(seerr.endpoint.refused_itself(NOWHERE)),
         Some(_) => Ok(JELLYFIN_OR_EMBY),
     }
 }
@@ -177,7 +177,7 @@ async fn identity(seerr: &Seerr, server: &Server) -> Result<String, Failure> {
         .endpoint
         .decode(&response, "the media server Seerr holds could not be read")?;
     if named.server_id.is_empty() {
-        return Err(seerr.endpoint.refused(NOWHERE));
+        return Err(seerr.endpoint.refused_itself(NOWHERE));
     }
     Ok(named.server_id)
 }
@@ -213,7 +213,7 @@ async fn enabled(seerr: &Seerr, server: &Server, library: &Library) -> Result<()
     if id.is_empty() || !id.bytes().all(plain) {
         return Err(seerr
             .endpoint
-            .refused("Seerr lists a library under an id no media server gives one"));
+            .refused_itself("Seerr lists a library under an id no media server gives one"));
     }
     let at = format!("{}/library/{id}", server.settings);
     let body = serde_json::json!({ "enabled": true }).to_string();
@@ -256,7 +256,9 @@ async fn written(seerr: &Seerr, contents: Vec<u8>) -> Result<(), Unshared> {
 }
 
 fn unkept(seerr: &Seerr, why: &Unshared) -> Failure {
-    seerr.endpoint.refused(&format!("{NOT_KEPT}: {why}"))
+    seerr
+        .endpoint
+        .refused_in_parts(&[NOT_KEPT, ": ", cause(why)])
 }
 
 #[cfg(test)]

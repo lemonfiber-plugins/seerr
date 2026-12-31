@@ -10,6 +10,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use lemonfiber_adapter_kit::credential::Holding;
 use lemonfiber_adapter_kit::endpoint::Endpoint;
+use lemonfiber_adapter_kit::guarding::own;
+use lemonfiber_adapter_kit::shared::Unshared;
 use lemonfiber_ports::http::{Http, Method, Request, Response, JSON};
 use lemonfiber_ports::media::Kind;
 use lemonfiber_ports::random::Random;
@@ -320,9 +322,9 @@ impl Seerr {
         path: &str,
         body: Option<String>,
     ) -> Result<Request, Failure> {
-        let key = self.held.key().map_err(|why| {
+        let key = self.held.key().map_err(|_| {
             self.endpoint
-                .refused(&format!("this adapter holds no key for Seerr: {why}"))
+                .refused_itself("this adapter holds no key for Seerr")
         })?;
         let mut headers = vec![(KEY_HEADER.to_owned(), key)];
         if body.is_some() {
@@ -395,7 +397,7 @@ impl Seerr {
     }
 
     fn reached<'a>(&self, server_url: &'a str) -> Result<Reached<'a>, Failure> {
-        taken_apart(server_url).ok_or_else(|| self.endpoint.refused(NOT_AN_ADDRESS))
+        taken_apart(server_url).ok_or_else(|| self.endpoint.refused_itself(NOT_AN_ADDRESS))
     }
 }
 
@@ -464,7 +466,7 @@ impl Requests for Seerr {
             }
             Signing::Keyed(..) => Err(unsupported(OWNER_FROM_A_SIGN_IN)),
             Signing::Plex(Some(token)) => plex::signed_in(self, token).await,
-            Signing::Plex(None) => Err(self.endpoint.refused(plex::OWNER_SIGNS_IN)),
+            Signing::Plex(None) => Err(self.endpoint.refused_itself(plex::OWNER_SIGNS_IN)),
         }
     }
 
@@ -502,8 +504,8 @@ impl Requests for Seerr {
             Signing::Keyed(server, key) => {
                 match self.public_settings().await?.media_server_type {
                     Some(held) if held == server.number() && self.holds(&route).await? => {}
-                    Some(NO_MEDIA_SERVER) => return Err(self.endpoint.refused(UNSIGNED)),
-                    _ => return Err(self.endpoint.refused(HELD_ELSEWHERE)),
+                    Some(NO_MEDIA_SERVER) => return Err(self.endpoint.refused_itself(UNSIGNED)),
+                    _ => return Err(self.endpoint.refused_itself(HELD_ELSEWHERE)),
                 }
                 linking::keyed(self, &route, key).await?;
                 offered(self, source.members_sign_in).await?;
@@ -683,7 +685,7 @@ impl Seerr {
         if an_address(&at.host, at.port, &at.base) {
             Ok(())
         } else {
-            Err(self.endpoint.refused(NOT_AN_ADDRESS))
+            Err(self.endpoint.refused_itself(NOT_AN_ADDRESS))
         }
     }
 
@@ -694,7 +696,7 @@ impl Seerr {
         } else {
             Err(self
                 .endpoint
-                .refused("that is not an account Seerr numbers"))
+                .refused_itself("that is not an account Seerr numbers"))
         }
     }
 
@@ -709,7 +711,7 @@ impl Seerr {
         if !an_identity(media_server_id) {
             return Err(self
                 .endpoint
-                .refused("that is not an account the identity source names"));
+                .refused_itself("that is not an account the identity source names"));
         }
         let response = self
             .send(
@@ -735,11 +737,34 @@ fn an_identity(id: &str) -> bool {
 }
 
 /// Something Seerr is not asked to do, for `detail`.
-pub(super) fn unsupported(detail: &str) -> Failure {
+pub(super) fn unsupported(detail: &'static str) -> Failure {
     Failure::Unsupported {
         service: SERVICE.to_owned(),
-        detail: detail.to_owned(),
+        detail: own(detail),
+        behind: None,
     }
+}
+
+/// Why a file the adapter keeps was not written or read, naming neither the file nor what is
+/// in it.
+pub(super) const fn cause(why: &Unshared) -> &'static str {
+    match why {
+        Unshared::Named(_) => "its name is not one plain file name",
+        Unshared::Linked(_) => "it is a link or not a plain file, in the adapter's own directory",
+        Unshared::Large(_) => "it is larger than the adapter reads",
+        Unshared::Failed(..) => {
+            "the system refused it: see whether the disk is full and whose the adapter's own \
+             directory is"
+        }
+    }
+}
+
+/// Said of a file the adapter keeps where nothing more is known of it.
+const NOT_REACHED: &str = "the system refused it, or it is not in the shape the adapter writes";
+
+/// Why a file the adapter keeps was not written, read or taken away, naming nothing in it.
+pub(super) fn reason(why: &(dyn std::error::Error + Send + Sync + 'static)) -> &'static str {
+    why.downcast_ref::<Unshared>().map_or(NOT_REACHED, cause)
 }
 
 #[cfg(test)]

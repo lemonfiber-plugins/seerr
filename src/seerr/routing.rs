@@ -1,6 +1,6 @@
 //! How Seerr reaches hosts outside the machine: the proxy and the hosts it reaches without
-//! it, held in its network settings; the fetches of its own it switches by whether the
-//! proxy carries it to their host; and the hosts the proxy carries it to, kept beside the
+//! it, held in its network settings; the fetches of its own it holds a switch for, on by
+//! whether the proxy carries it to their host; and the hosts the proxy carries it to, kept beside the
 //! adapter, since Seerr holds no record of them.
 
 use std::collections::BTreeSet;
@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{a_host, taken_apart, Seerr, MAIN_SETTINGS};
+use super::{a_host, reason, taken_apart, Seerr, MAIN_SETTINGS};
 
 /// Where Seerr's network settings, its proxy among them, are read and written.
 const NETWORK: &str = "/settings/network";
@@ -30,6 +30,9 @@ const OWNER_ONLY: u32 = 0o600;
 
 /// The host Seerr's artwork cache fetches from.
 const ARTWORK: &str = "image.tmdb.org";
+
+/// The host Seerr asks which release is the newest.
+const RELEASES: &str = "api.github.com";
 
 /// The host Seerr asks for TVDB's metadata.
 const TVDB_API: &str = "api4.thetvdb.com";
@@ -69,11 +72,12 @@ struct Proxy {
     bypass_filter: String,
 }
 
-/// Seerr's main settings, as far as its artwork cache goes.
+/// Seerr's main settings, as far as its artwork cache and its look for a newer release go.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Main {
     cache_images: bool,
+    version_check: bool,
 }
 
 /// The metadata providers Seerr reads television and anime from.
@@ -108,6 +112,7 @@ impl RoutingOut for Seerr {
         let metadata: Metadata = read(self, METADATA, "the metadata providers").await?;
         let mut carried = kept(self).await?.carried;
         switched(&mut carried, ARTWORK, Some(main.cache_images));
+        switched(&mut carried, RELEASES, Some(main.version_check));
         switched(&mut carried, TVDB_API, from_tvdb(&metadata));
         let scheme = if proxy.use_ssl { SECURE } else { PLAIN };
         Ok(RouteOut {
@@ -124,10 +129,12 @@ impl RoutingOut for Seerr {
             .chain(&route.carried)
             .all(|host| a_host(host))
         {
-            return Err(self.endpoint.refused(NOT_A_HOST));
+            return Err(self.endpoint.refused_itself(NOT_A_HOST));
         }
         let proxy = match &route.proxy {
-            Some(proxy) => Some(proxied(proxy).ok_or_else(|| self.endpoint.refused(NOT_A_PROXY))?),
+            Some(proxy) => {
+                Some(proxied(proxy).ok_or_else(|| self.endpoint.refused_itself(NOT_A_PROXY))?)
+            }
             None => None,
         };
         let carried = if proxy.is_some() {
@@ -151,8 +158,11 @@ impl RoutingOut for Seerr {
             }}),
         };
         written(self, Method::Post, NETWORK, &network).await?;
-        let cached = json!({"cacheImages": carried.contains(ARTWORK)});
-        written(self, Method::Post, MAIN_SETTINGS, &cached).await?;
+        let fetched = json!({
+            "cacheImages": carried.contains(ARTWORK),
+            "versionCheck": carried.contains(RELEASES)
+        });
+        written(self, Method::Post, MAIN_SETTINGS, &fetched).await?;
         let wanted = if carried.contains(TVDB_API) {
             TVDB
         } else {
@@ -234,14 +244,16 @@ type Unkept = Box<dyn std::error::Error + Send + Sync>;
 
 /// What the adapter keeps of the route it was last handed, or nothing kept yet.
 async fn kept(seerr: &Seerr) -> Result<Kept, Failure> {
-    held(&seerr.kept).await.map_err(|why| unkept(seerr, &why))
+    held(&seerr.kept)
+        .await
+        .map_err(|why| unkept(seerr, why.as_ref()))
 }
 
 /// `kept` written as what the adapter keeps of the route, readable by its owner alone.
 async fn keep(seerr: &Seerr, kept: &Kept) -> Result<(), Failure> {
     holding(&seerr.kept, kept)
         .await
-        .map_err(|why| unkept(seerr, &why))
+        .map_err(|why| unkept(seerr, why.as_ref()))
 }
 
 /// What `directory` holds of the route, or nothing kept yet.
@@ -263,8 +275,10 @@ async fn holding(directory: &Path, kept: &Kept) -> Result<(), Unkept> {
 }
 
 /// The refusal for the hosts the proxy carries Seerr to, kept or read, failing for `why`.
-fn unkept(seerr: &Seerr, why: &dyn std::fmt::Display) -> Failure {
-    seerr.endpoint.refused(&format!("{UNKEPT}: {why}"))
+fn unkept(seerr: &Seerr, why: &(dyn std::error::Error + Send + Sync + 'static)) -> Failure {
+    seerr
+        .endpoint
+        .refused_in_parts(&[UNKEPT, ": ", reason(why)])
 }
 
 #[cfg(test)]

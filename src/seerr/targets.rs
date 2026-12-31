@@ -122,10 +122,9 @@ async fn held_as(
                 .is_some_and(|id| id.to_string() == held.id)
         })
         .ok_or_else(|| {
-            seerr.endpoint.refused(&format!(
-                "Seerr no longer holds the target it listed as {}",
-                held.id
-            ))
+            seerr
+                .endpoint
+                .refused_itself("Seerr no longer holds that target")
         })
 }
 
@@ -177,10 +176,9 @@ pub(super) async fn fulfilment_target_filing(
 ) -> Result<TargetFiling, Failure> {
     let found = held_as(seerr, held).await?;
     let unnamed = || {
-        seerr.endpoint.refused(&format!(
-            "Seerr names no quality profile or root folder for the target it listed as {}",
-            held.id
-        ))
+        seerr
+            .endpoint
+            .refused_itself("Seerr names no quality profile or root folder for that target")
     };
     let profile = found
         .get(PROFILE_ID)
