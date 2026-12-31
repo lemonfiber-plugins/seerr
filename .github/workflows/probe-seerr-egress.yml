@@ -1,0 +1,157 @@
+name: probe-seerr-egress
+on:
+  push:
+    branches: [probe/seerr-egress]
+permissions:
+  contents: read
+concurrency:
+  group: probe-seerr-egress
+  cancel-in-progress: true
+jobs:
+  behind:
+    name: A real Seerr behind its egress
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The lemonfiber targets.toml names
+        id: core
+        run: python3 -c 'import tomllib; print("commit=" + tomllib.load(open("targets.toml", "rb"))["commit"])' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: lemonfiber/lemonfiber
+          ref: ${{ steps.core.outputs.commit }}
+          path: .lemonfiber/core
+          persist-credentials: false
+          submodules: recursive
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: .lemonfiber/core
+      - name: lemonfiber, built at that commit
+        working-directory: .lemonfiber/core
+        run: cargo build --locked --release -p lemonfiber
+      - name: What it reaches, and what it does not
+        run: |
+          mkdir -p "${RUNNER_TEMP}/ours/media" "${RUNNER_TEMP}/seerr"
+          git archive HEAD plugin.toml proofs.json recordings conformance stand-ins targets.toml status.toml README.md LICENSE | tar -x -C "${RUNNER_TEMP}/seerr"
+          cat > "${RUNNER_TEMP}/seerr_egress.py" <<'PY'
+          """seerr_egress.py <lemonfiber> <root> <seerr plugin directory>: what a real Seerr asks as it starts behind its egress."""
+          import glob, json, os, re, secrets, subprocess, sys, time, urllib.error, urllib.request
+          LF, ROOT, PLUGIN = sys.argv[1:4]
+          HOST = subprocess.run(["hostname", "-I"], capture_output=True, text=True).stdout.split()[0]
+          OUT = subprocess.run("ip route show default | awk '{print $5; exit}'", shell=True, capture_output=True, text=True).stdout.strip()
+          MINE = secrets.token_hex(4)
+          failed = []
+          def check(what, holds, more=""):
+              print(f"  {'ok ' if holds else 'BAD'} {what}", flush=True)
+              if not holds:
+                  failed.append(what)
+                  if more: print(more[-3500:])
+          def read(text):
+              said = []
+              for line in text.splitlines():
+                  try: said.append(json.loads(line))
+                  except ValueError: pass
+              return said
+          def under(value, *keys):
+              if isinstance(value, dict):
+                  for k, v in value.items():
+                      if k in keys: yield v
+                      yield from under(v, *keys)
+              elif isinstance(value, list):
+                  for v in value: yield from under(v, *keys)
+          def run(*args):
+              began = time.time()
+              done = subprocess.run([LF, "--json", "--config-dir", f"{ROOT}/config", "--data-dir", f"{ROOT}/data", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+              print(f"  $ {' '.join(a for a in args if len(a) < 60)}  -> {done.returncode} in {time.time() - began:.0f}s", flush=True)
+              return done.returncode, read(done.stdout), done.stdout + done.stderr
+          def answered(*args):
+              code, said, text = run(*args)
+              offers = [o for o in under(said, "agreement", "offer") if isinstance(o, str)]
+              approvals = sorted({a for a in under(said, "approval") if isinstance(a, str)} | {a for many in under(said, "approvals") for a in many if isinstance(a, str)})
+              if not offers: print(text[-3000:])
+              return [*args, *(["--offer", offers[-1]] if offers else []), *[x for a in approvals for x in ("--approve", a)]]
+          def docker(*args): return subprocess.run(["docker", *args], capture_output=True, text=True).stdout.strip()
+          def one(service): return docker("ps", "-q", "--no-trunc", "--filter", f"label=com.docker.compose.service={service}")
+          def until(seconds, holds):
+              end = time.time() + seconds
+              while time.time() < end:
+                  if holds(): return True
+                  time.sleep(2)
+              return False
+          def inside(container, method, path, body=None, headers=None, most=40):
+              """What Ombi answers to a call made inside its own container, at the port it listens on there."""
+              args = ["exec", container, "curl", "-s", "-m", str(most), "--noproxy", "*", "-X", method, "-w", "\n%{http_code}", "-H", "Content-Type: application/json"]
+              for k, v in (headers or {}).items(): args += ["-H", f"{k}: {v}"]
+              if body is not None: args += ["-d", json.dumps(body)]
+              came = docker(*args, f"http://localhost:{LISTENS}{path}")
+              text, _, status = came.rpartition("\n")
+              return int(status or 0), text
+          def past(container, url, *more):
+              """How curl inside `container` ends on `url`: its exit code and the status it got."""
+              done = subprocess.run(["docker", "exec", container, "curl", "-s", "-o", "/dev/null", "-m", "12", "-w", "%{http_code} %{http_connect}", *more, url], capture_output=True, text=True)
+              return done.returncode, done.stdout.strip()
+          class Seen:
+              """Every packet at every interface of the host while it is held, read back as text."""
+              def __init__(self, name): self.at = f"/tmp/{name}.pcap"
+              def __enter__(self):
+                  self.dump = subprocess.Popen(["sudo", "tcpdump", "-i", "any", "-U", "-s", "0", "-w", self.at, "port 53 or port 3128 or port 4443 or port 4444"], stderr=subprocess.DEVNULL)
+                  time.sleep(3); return self
+              def __exit__(self, *_):
+                  time.sleep(3); subprocess.run(["sudo", "pkill", "-INT", "tcpdump"]); self.dump.wait()
+              def read(self, *what): return subprocess.run(["sudo", "tcpdump", "-nn", "-r", self.at, *what], capture_output=True, text=True, errors="replace").stdout
+              def asked(self, name): return [l for l in self.read("port 53").splitlines() if name in l]
+              def carried(self): return self.read("-A", "tcp port 3128")
+              def left(self, port): return self.read("port", str(port)).splitlines()
+          def answers(host=None):
+              try:
+                  with urllib.request.urlopen(f"http://{host or '127.0.0.1'}:{PORT}/api/v1/status", timeout=5) as came: return came.status
+              except urllib.error.HTTPError as came: return came.code
+              except OSError: return None
+          def plain(container, url):
+              """How a call of its own that no proxy is named to ends inside `container`."""
+              done = subprocess.run(["docker", "exec", container, "env", "-u", "HTTPS_PROXY", "-u", "https_proxy", "wget", "-q", "-T", "8", "-O", "/dev/null", url], capture_output=True, text=True)
+              return done.returncode, done.stderr.strip()[:160]
+          PORT = 5055
+          code, _, text = run("setup", "--yes", "--protocols", "usenet", "--data-location", f"{ROOT}/media", "--library", "docker", "--vpn", "false", "--household", "true", "--autostart", "false")
+          check("the machine is set up", code == 0, text)
+          code, said, text = run(*answered("plugin", "install", PLUGIN))
+          check("Seerr is installed", code == 0, text)
+          code, said, text = run(*answered("up", "library"))
+          check("the library starts", code == 0, text)
+          code, said, text = run("seed")
+          seerr, egress = one("seerr").split()[0], one("seerr-egress").split()
+          check("Seerr runs, and its egress beside it", bool(seerr) and bool(egress), docker("ps"))
+          held = json.loads(docker("inspect", seerr))[0]
+          address = next(n["IPAddress"] for n in held["NetworkSettings"]["Networks"].values() if n["IPAddress"])
+          at = next(iter(glob.glob(f"{ROOT}/data/**/config/seerr/settings.json", recursive=True)), "")
+          kept = json.loads(subprocess.run(["sudo", "cat", at], capture_output=True, text=True).stdout or "{}")
+          print("  the proxy it holds:", {k: v for k, v in kept.get("network", {}).get("proxy", {}).items() if k in ("enabled", "hostname", "port", "bypassFilter")}, "looks for a release:", kept.get("main", {}).get("versionCheck"))
+          check("its own settings name its egress", kept.get("network", {}).get("proxy", {}).get("enabled") is True)
+          print("=== it starts again behind its egress", flush=True)
+          with Seen("starts") as seen:
+              began = time.time()
+              docker("restart", seerr)
+              up = until(180, lambda: docker("inspect", "--format", "{{.State.Health.Status}}", seerr) in ("healthy", "") and answers(address) == 200)
+              check(f"it starts and answers its status, in {time.time() - began:.0f}s", up, docker("logs", "--tail", "60", seerr))
+              time.sleep(10)
+          carried = seen.carried()
+          print("  asked of the egress:", sorted(set(re.findall(r"CONNECT ([^ ]+) HTTP", carried))))
+          check("it asks its egress for www.google.com", "CONNECT www.google.com:443" in carried)
+          check("the egress refuses that", "403 Forbidden" in carried or " 403 " in carried, carried[-1500:])
+          print("  Seerr's log of it:", [l[:200] for l in docker("logs", "--since", "4m", seerr).splitlines() if "proxy" in l.lower()][-3:])
+          for name in ("www.google.com", "api.github.com"):
+              check(f"{name} was asked of no name server", not seen.asked(name), "\n".join(seen.asked(name)[:10]))
+          check("it has not started again since", json.loads(docker("inspect", seerr))[0]["RestartCount"] == 0)
+          print("=== past its proxy", flush=True)
+          with Seen("past") as seen:
+              for url in ("https://1.1.1.1/", "https://www.google.com/", f"http://past-{MINE}.example.com/"):
+                  code, came = plain(seerr, url)
+                  check(f"without its proxy {url.split('/')[2]} is not reached ({code}, {came})", code != 0)
+          for name in (f"past-{MINE}", "www.google.com"):
+              check(f"{name} was asked of nobody outside", not seen.asked(name), "\n".join(seen.asked(name)[:10]))
+          print("\n".join(failed) or "all of it held"); sys.exit(bool(failed))
+          PY
+          python3 -I "${RUNNER_TEMP}/seerr_egress.py" "$PWD/.lemonfiber/core/target/release/lemonfiber" "${RUNNER_TEMP}/ours" "${RUNNER_TEMP}/seerr"
